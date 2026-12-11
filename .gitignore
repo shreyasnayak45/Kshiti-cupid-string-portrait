@@ -1,0 +1,20 @@
+# secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+credentials*.json
+secrets*.json
+
+# tooling
+.vercel
+.claude/
+node_modules/
+
+# temporary and system files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+*.swp
+*~

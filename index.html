@@ -1,0 +1,1456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Woven by cupids</title>
+<link rel="icon" href="data:,">
+<style>
+  html, body { margin:0; padding:0; height:100%; overflow:hidden; background:#04030c; }
+  body { touch-action:manipulation; -webkit-user-select:none; user-select:none; -webkit-tap-highlight-color:transparent;
+         font-family:-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+  canvas#c { position:fixed; left:0; top:0; display:block; touch-action:manipulation; }
+  #bar { position:fixed; right:calc(14px + env(safe-area-inset-right)); bottom:calc(14px + env(safe-area-inset-bottom));
+         display:flex; gap:10px; z-index:3; transition:opacity .8s; }
+  #bar.idle { opacity:.12; }
+  .btn { width:46px; height:46px; border-radius:50%; border:1px solid rgba(255,255,255,.22); cursor:pointer; padding:0;
+         background:rgba(255,255,255,.08); -webkit-backdrop-filter:blur(10px); backdrop-filter:blur(10px); color:#ffe8f6;
+         display:flex; align-items:center; justify-content:center; box-shadow:0 4px 18px rgba(0,0,0,.35); touch-action:manipulation; }
+  .btn:hover { background:rgba(255,160,220,.2); }
+  .btn:focus-visible { outline:2px solid #ffb3e1; outline-offset:2px; }
+  .btn svg { width:21px; height:21px; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+  .btn .off { display:none; }
+  .btn.muted .off { display:inline; }
+  .btn.muted .on { display:none; }
+  #hint { position:fixed; left:50%; top:calc(12px + env(safe-area-inset-top)); transform:translateX(-50%); z-index:3;
+          color:#ffd9f0; font-size:13px; white-space:nowrap; padding:7px 15px; border-radius:20px; pointer-events:none;
+          background:rgba(255,255,255,.07); border:1px solid rgba(255,190,230,.25); animation:pulse 2s ease-in-out infinite; }
+  @keyframes pulse { 0%,100% { opacity:.45; } 50% { opacity:1; } }
+  #msg { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); color:#ffd9f0; text-align:center; z-index:2;
+         font-size:15px; max-width:80vw; pointer-events:none; }
+  #nameBox { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:5; display:flex; gap:8px; padding:14px;
+             border-radius:18px; background:rgba(30,16,52,.85); border:1px solid rgba(255,190,230,.3);
+             -webkit-backdrop-filter:blur(12px); backdrop-filter:blur(12px); }
+  #nameBox input { width:min(52vw,220px); font-size:17px; padding:8px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.25);
+                   background:rgba(0,0,0,.3); color:#fff; outline:none; -webkit-user-select:text; user-select:text; }
+  #nameBox button { font-size:15px; padding:8px 16px; border-radius:10px; border:0; background:#e86db4; color:#fff; cursor:pointer; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg">Gathering threads…</div>
+<div id="hint" hidden>♪ Click anywhere for music</div>
+<div id="bar">
+  <button class="btn" id="bUp" title="Upload photo (U)" aria-label="Upload photo"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></button>
+  <button class="btn" id="bName" title="Name (N)" aria-label="Change name"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg></button>
+  <button class="btn" id="bReplay" title="Replay (R)" aria-label="Replay"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button>
+  <button class="btn" id="bSave" title="Save PNG (S)" aria-label="Save PNG"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
+  <button class="btn" id="bSound" title="Sound (M)" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9l6 6M22 9l-6 6"/></svg></button>
+</div>
+<form id="nameBox" hidden><input id="nameIn" maxlength="24" autocomplete="off" aria-label="Name"><button type="submit">Write it</button></form>
+<input type="file" id="file" accept="image/*" hidden>
+
+<script>
+'use strict';
+/* ───────────────────────── basics ───────────────────────── */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => { t = clamp(t, 0, 1); return t * t * (3 - 2 * t); };
+const rand = (a = 1, b) => b === undefined ? Math.random() * a : a + Math.random() * (b - a);
+const pick = a => a[(Math.random() * a.length) | 0];
+const mk = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.ceil(w)); c.height = Math.max(1, Math.ceil(h)); return c; };
+const store = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+
+const canvas = document.getElementById('c');
+const ctx = canvas.getContext('2d');
+const msg = document.getElementById('msg');
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+let W = 0, H = 0, DPR = 1, phone = false;
+let photo = null;                 // the <img>
+let matte = null;                 // analysed photo
+let L = null;                     // layout
+let personName = store.get('cupidName2') || 'Kshiti';
+let clock = 0;
+
+/* ───────────────────────── 1. the cut-out ───────────────────────── */
+function readImage(img, longSide) {
+  const s = longSide / Math.max(img.naturalWidth, img.naturalHeight);
+  const w = Math.max(8, Math.round(img.naturalWidth * s)), h = Math.max(8, Math.round(img.naturalHeight * s));
+  const c = mk(w, h), g = c.getContext('2d', { willReadFrequently: true });
+  g.imageSmoothingQuality = 'high';
+  g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
+  g.drawImage(img, 0, 0, w, h);
+  return { w, h, d: g.getImageData(0, 0, w, h).data };
+}
+const dist3 = (d, i, B) => Math.hypot(d[i] - B[0], d[i + 1] - B[1], d[i + 2] - B[2]);
+
+function floodFromEdges(img, B, tol, allowed) {
+  const { w, h, d } = img, bg = new Uint8Array(w * h), q = new Int32Array(w * h);
+  let head = 0, tail = 0;
+  const push = p => {
+    if (bg[p] || (allowed && !allowed[p]) || dist3(d, p * 4, B) > tol) return;
+    bg[p] = 1; q[tail++] = p;
+  };
+  for (let x = 0; x < w; x++) push(x);
+  for (let y = 0; y < h; y++) { push(y * w); push(y * w + w - 1); }
+  while (head < tail) {
+    const p = q[head++], x = p % w, y = (p / w) | 0;
+    if (x > 0) push(p - 1);
+    if (x < w - 1) push(p + 1);
+    if (y > 0) push(p - w);
+    if (y < h - 1) push(p + w);
+  }
+  return bg;
+}
+
+function analyse(img) {
+  const small = readImage(img, 130), full = readImage(img, 460);
+  // background colour: median of the top rows and the sides
+  const samples = [];
+  for (let x = 0; x < small.w; x++) for (let y = 0; y < 3; y++) samples.push((y * small.w + x) * 4);
+  for (let y = 3; y < small.h * 0.75; y++) for (let k = 0; k < 2; k++) { samples.push((y * small.w + k) * 4); samples.push((y * small.w + small.w - 1 - k) * 4); }
+  const B = [0, 1, 2].map(c => { const v = samples.map(i => small.d[i + c]).sort((a, b) => a - b); return v[v.length >> 1]; });
+  const close = samples.filter(i => dist3(small.d, i, B) < 48).length / samples.length;
+
+  const w = full.w, h = full.h, N = w * h;
+  const alpha = new Float32Array(N), rgb = new Float32Array(N * 3);
+  for (let p = 0; p < N; p++) for (let c = 0; c < 3; c++) rgb[p * 3 + c] = full.d[p * 4 + c];
+
+  let plain = close > 0.62;
+  if (plain) {
+    const TOL = 52;
+    const sbg = floodFromEdges(small, B, TOL);
+    // the small search says roughly where background may be (grown a little)
+    const allowed = new Uint8Array(N);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = Math.min(small.w - 1, (x * small.w / w) | 0), sy = Math.min(small.h - 1, (y * small.h / h) | 0);
+      let ok = 0;
+      for (let j = -2; j <= 2 && !ok; j++) for (let i = -2; i <= 2; i++) {
+        const X = sx + i, Y = sy + j;
+        if (X >= 0 && Y >= 0 && X < small.w && Y < small.h && sbg[Y * small.w + X]) { ok = 1; break; }
+      }
+      allowed[y * w + x] = ok;
+    }
+    const bg = floodFromEdges(full, B, TOL, allowed);
+    let nbg = 0; for (let p = 0; p < N; p++) nbg += bg[p];
+    if (nbg < N * 0.04 || nbg > N * 0.9) plain = false;
+    else softMatte(full, B, bg, alpha, rgb);
+  }
+
+  if (!plain) {
+    // busy backdrop: never guess at the outline, keep the whole person and feather the frame
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const u = Math.abs(x / (w - 1) - 0.5) * 2, v = y / (h - 1);
+      const top = v < 0.5 ? (0.5 - v) / 0.5 : 0;
+      const r = Math.pow(Math.pow(u, 2.5) + Math.pow(top, 2.5), 1 / 2.5);
+      // a slightly ragged edge, so it ends in loose threads rather than a frame
+      const ragged = 0.018 * Math.sin(x * 0.11 + Math.sin(y * 0.07) * 3) + 0.012 * Math.sin(y * 0.16 + x * 0.05);
+      alpha[y * w + x] = 1 - smooth((r + ragged - 0.74) / 0.31);
+    }
+  }
+
+  // fades: bottom 11% into the sky; cut-off sides only over the last 15%
+  let touchL = 0, touchR = 0;
+  for (let y = 0; y < h; y++) { if (alpha[y * w] > 0.5) touchL++; if (alpha[y * w + w - 1] > 0.5) touchR++; }
+  const fadeL = !plain || touchL > h * 0.03, fadeR = !plain || touchR > h * 0.03;
+  for (let y = 0; y < h; y++) {
+    const fb = smooth((h - 1 - y) / (h * 0.11));
+    for (let x = 0; x < w; x++) {
+      let a = alpha[y * w + x] * fb;
+      if (fadeL) a *= smooth(x / (w * 0.15));
+      if (fadeR) a *= smooth((w - 1 - x) / (w * 0.15));
+      alpha[y * w + x] = a;
+    }
+  }
+
+  // is this a black and white photo?
+  let sat = 0, n = 0;
+  for (let p = 0; p < N; p += 7) {
+    const r = rgb[p * 3], g = rgb[p * 3 + 1], b = rgb[p * 3 + 2], mx = Math.max(r, g, b), mn = Math.min(r, g, b);
+    sat += (mx - mn) / (mx + 20); n++;
+  }
+  const grey = sat / n < 0.09;
+  if (grey) {
+    const lum = new Float32Array(N);
+    for (let p = 0; p < N; p++) lum[p] = rgb[p * 3] * 0.299 + rgb[p * 3 + 1] * 0.587 + rgb[p * 3 + 2] * 0.114;
+    const soft = lum.slice(); blur(soft, w, h, 6, 2);
+    for (let p = 0; p < N; p++) {
+      const boost = clamp((lum[p] - soft[p]) * 0.45, -22, 22);
+      for (let c = 0; c < 3; c++) rgb[p * 3 + c] = clamp(rgb[p * 3 + c] + boost, 0, 255);
+    }
+  }
+
+  const m = { w, h, alpha, rgb, grey, plain };
+  flowField(m);
+  return m;
+}
+
+function softMatte(img, B, bg, alpha, rgb) {
+  const { w, h, d } = img, N = w * h, R = 4;
+  const bfs = (dist, q, tail, limit, onSpread) => {
+    let head = 0;
+    while (head < tail) {
+      const p = q[head++], x = p % w, y = (p / w) | 0;
+      if (dist[p] >= limit) continue;
+      for (const n of [x > 0 ? p - 1 : -1, x < w - 1 ? p + 1 : -1, y > 0 ? p - w : -1, y < h - 1 ? p + w : -1]) {
+        if (n < 0 || dist[n] >= 0 || (onSpread && !onSpread(n, p))) continue;
+        dist[n] = dist[p] + 1; q[tail++] = n;
+      }
+    }
+  };
+  // band: within R pixels of the background/person boundary
+  const band = new Int32Array(N).fill(-1), q = new Int32Array(N);
+  let tail = 0;
+  for (let p = 0; p < N; p++) {
+    const x = p % w, y = (p / w) | 0;
+    if ((x < w - 1 && bg[p] !== bg[p + 1]) || (y < h - 1 && bg[p] !== bg[p + w]) ||
+        (x > 0 && bg[p] !== bg[p - 1]) || (y > 0 && bg[p] !== bg[p - w])) { band[p] = 0; q[tail++] = p; }
+  }
+  bfs(band, q, tail, R);
+  // solid person pixels, then spread their colour outwards
+  const near = new Int32Array(N).fill(-1), from = new Int32Array(N).fill(-1), q2 = new Int32Array(N);
+  tail = 0;
+  for (let p = 0; p < N; p++) {
+    if (!bg[p] && (band[p] < 0 || dist3(d, p * 4, B) > 230)) { near[p] = 0; from[p] = p; q2[tail++] = p; }
+  }
+  bfs(near, q2, tail, R * 4, (n, p) => { if (band[n] < 0) return false; from[n] = from[p]; return true; });
+  for (let p = 0; p < N; p++) {
+    if (band[p] < 0) { alpha[p] = bg[p] ? 0 : 1; continue; }
+    if (near[p] === 0) { alpha[p] = 1; continue; }
+    const f = from[p];
+    if (f < 0) { alpha[p] = bg[p] ? 0 : 1; continue; }
+    let dot = 0, len = 0;
+    for (let c = 0; c < 3; c++) { const fb = d[f * 4 + c] - B[c]; dot += (d[p * 4 + c] - B[c]) * fb; len += fb * fb; }
+    if (len < 900) { alpha[p] = bg[p] ? 0 : 1; continue; }   // person looks like the backdrop here: trust the fill
+    let a = clamp(dot / len, 0, 1);
+    if (a < 0.06) a = 0;
+    alpha[p] = a;
+    if (a > 0) for (let c = 0; c < 3; c++) {
+      const un = clamp(B[c] + (d[p * 4 + c] - B[c]) / a, 0, 255);
+      rgb[p * 3 + c] = a < 0.25 ? d[f * 4 + c] : un;          // very faint wisps: unmixing gets noisy
+    }
+  }
+}
+
+/* ───────────────────────── 2. flow field ───────────────────────── */
+function blur(a, w, h, r, passes) {
+  const t = new Float32Array(a.length);
+  for (let k = 0; k < passes; k++) {
+    for (let y = 0; y < h; y++) {
+      let s = 0; const o = y * w;
+      for (let x = -r; x <= r; x++) s += a[o + clamp(x, 0, w - 1)];
+      for (let x = 0; x < w; x++) { t[o + x] = s / (2 * r + 1); s += a[o + Math.min(w - 1, x + r + 1)] - a[o + Math.max(0, x - r)]; }
+    }
+    for (let x = 0; x < w; x++) {
+      let s = 0;
+      for (let y = -r; y <= r; y++) s += t[clamp(y, 0, h - 1) * w + x];
+      for (let y = 0; y < h; y++) { a[y * w + x] = s / (2 * r + 1); s += t[Math.min(h - 1, y + r + 1) * w + x] - t[Math.max(0, y - r) * w + x]; }
+    }
+  }
+}
+function flowField(m) {
+  const { w, h, rgb } = m, N = w * h;
+  const lum = new Float32Array(N);
+  for (let p = 0; p < N; p++) lum[p] = rgb[p * 3] * 0.299 + rgb[p * 3 + 1] * 0.587 + rgb[p * 3 + 2] * 0.114;
+  blur(lum, w, h, 1, 1);
+  const xx = new Float32Array(N), yy = new Float32Array(N), xy = new Float32Array(N), edge = new Float32Array(N);
+  const at = (x, y) => lum[clamp(y, 0, h - 1) * w + clamp(x, 0, w - 1)];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const gx = at(x + 1, y - 1) + 2 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x - 1, y) - at(x - 1, y + 1);
+    const gy = at(x - 1, y + 1) + 2 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2 * at(x, y - 1) - at(x + 1, y - 1);
+    const p = y * w + x;
+    xx[p] = gx * gx; yy[p] = gy * gy; xy[p] = gx * gy; edge[p] = Math.hypot(gx, gy);
+  }
+  blur(xx, w, h, 3, 2); blur(yy, w, h, 3, 2); blur(xy, w, h, 3, 2);
+  blur(edge, w, h, 1, 1);
+  const ang = new Float32Array(N);
+  for (let p = 0; p < N; p++) ang[p] = 0.5 * Math.atan2(2 * xy[p], xx[p] - yy[p]) + Math.PI / 2; // along the edge
+  const es = [];
+  for (let p = 0; p < N; p += 3) if (m.alpha[p] > 0.4) es.push(edge[p]);
+  es.sort((a, b) => a - b);
+  m.ang = ang; m.edge = edge;
+  m.strong = es.length ? es[Math.floor(es.length * 0.76)] : 1e9;
+}
+
+/* ───────────────────────── 3. threads ───────────────────────── */
+const GREY_MAP = [[0, 20, 10, 18], [0.16, 48, 22, 36], [0.32, 94, 46, 60], [0.48, 152, 82, 82], [0.64, 208, 130, 112], [0.8, 242, 184, 154], [0.92, 255, 220, 200], [1, 255, 245, 236]];
+const DARKS = [[96, 42, 82], [104, 32, 46], [138, 62, 78], [134, 74, 44], [92, 52, 38]]; // plum wine rose copper chestnut
+
+function tone(r, g, b, x, y) {
+  let l = (r * 0.299 + g * 0.587 + b * 0.114);
+  if (matte.grey) {
+    const t = clamp(Math.pow(l / 255, 0.95) * 1.03, 0, 1);
+    let i = 1; while (i < GREY_MAP.length - 1 && GREY_MAP[i][0] < t) i++;
+    const a = GREY_MAP[i - 1], c = GREY_MAP[i], k = (t - a[0]) / (c[0] - a[0]);
+    r = lerp(a[1], c[1], k); g = lerp(a[2], c[2], k); b = lerp(a[3], c[3], k);
+    // slow drifts of rose, lilac and apricot so it reads as many coloured silks
+    const s = Math.sin(x * 0.021 + y * 0.008) + Math.sin(y * 0.017 - x * 0.011), mid = 1 - Math.abs(t - 0.5) * 1.6;
+    if (mid > 0) { r += 13 * mid * Math.sin(s * 2); b += 18 * mid * Math.cos(s * 1.7 + 1); g += 6 * mid * Math.sin(s * 3 + 2); }
+    r += rand(-7, 7); g += rand(-6, 6); b += rand(-7, 7);
+    l = r * 0.299 + g * 0.587 + b * 0.114;
+  } else {
+    r = l + (r - l) * 1.22; g = l + (g - l) * 1.22; b = l + (b - l) * 1.18;
+  }
+  // only near-neutral darks (hair, black cloth) are warmed; a blue or green shirt keeps its colour
+  const coloured = matte.grey ? 0 : clamp((Math.max(r, g, b) - Math.min(r, g, b) - 28) / 30, 0, 1);
+  const dark = clamp((82 - l) / 60, 0, 1) * (1 - coloured);
+  if (dark > 0) {
+    const n = Math.sin(x * 0.034 + Math.sin(y * 0.021) * 2) + Math.sin(y * 0.027 - x * 0.013);
+    const c = DARKS[clamp(Math.floor((n + 2) / 4 * 5 + rand(-0.6, 0.6)), 0, 4)];
+    const cl = c[0] * 0.299 + c[1] * 0.587 + c[2] * 0.114, scale = (l + 16) / cl, k = 0.46 * dark;
+    r = lerp(r, c[0] * scale, k); g = lerp(g, c[1] * scale, k); b = lerp(b, c[2] * scale, k);
+    if (b > r) b = lerp(b, r, Math.min(1, dark * 2));     // never sky blue
+  }
+  if (Math.random() < 0.125) { const lift = dark > 0 ? 26 : 22; r += lift * 1.15; g += lift * 0.82; b += lift * 0.85; }
+  return `${clamp(r, 0, 255) | 0},${clamp(g, 0, 255) | 0},${clamp(b, 0, 255) | 0}`;
+}
+
+function streamline(x0, y0, len, tol) {
+  const m = matte, s = m.w / L.pw;
+  const idx = (x, y) => {
+    const X = Math.floor(x * s), Y = Math.floor(y * s);
+    return (X < 0 || Y < 0 || X >= m.w || Y >= m.h) ? -1 : Y * m.w + X;
+  };
+  const p0 = idx(x0, y0);
+  if (p0 < 0 || m.alpha[p0] < 0.07) return null;
+  const c0 = [m.rgb[p0 * 3], m.rgb[p0 * 3 + 1], m.rgb[p0 * 3 + 2]];
+  const step = 2.2;
+  let cr = c0[0], cg = c0[1], cb = c0[2], aSum = m.alpha[p0], n = 1;
+  const sides = [[], []];
+  for (let side = 0; side < 2; side++) {
+    let x = x0, y = y0, a = m.ang[p0] + (side ? Math.PI : 0);
+    let dx = Math.cos(a), dy = Math.sin(a);
+    for (let k = 0; k < len / 2 / step; k++) {
+      const p = idx(x, y); a = m.ang[p];
+      let nx = Math.cos(a), ny = Math.sin(a);
+      if (nx * dx + ny * dy < 0) { nx = -nx; ny = -ny; }
+      dx = nx; dy = ny; x += dx * step; y += dy * step;
+      const q = idx(x, y);
+      if (q < 0 || m.alpha[q] < 0.07) break;
+      const r = m.rgb[q * 3], g = m.rgb[q * 3 + 1], b = m.rgb[q * 3 + 2];
+      if (Math.hypot(r - c0[0], g - c0[1], b - c0[2]) > tol) break;
+      sides[side].push(x, y); cr += r; cg += g; cb += b; aSum += m.alpha[q]; n++;
+    }
+  }
+  const pts = [];
+  for (let i = sides[1].length - 2; i >= 0; i -= 2) pts.push(sides[1][i], sides[1][i + 1]);
+  pts.push(x0, y0);
+  for (let i = 0; i < sides[0].length; i++) pts.push(sides[0][i]);
+  if (pts.length < 4) { const a = m.ang[p0]; pts.splice(0, 2, x0 - Math.cos(a), y0 - Math.sin(a), x0 + Math.cos(a), y0 + Math.sin(a)); }
+  return { pts, r: cr / n, g: cg / n, b: cb / n, a: aSum / n };
+}
+
+function makeThreads() {
+  const out = [], k = L.thread;                      // k scales spacing with portrait size
+  const pass = (id, spacing, width, alpha, len, tol, filter) => {
+    for (let y = spacing * 0.4; y < L.ph; y += spacing) for (let x = spacing * 0.4; x < L.pw; x += spacing) {
+      const sx = x + rand(-0.45, 0.45) * spacing, sy = y + rand(-0.45, 0.45) * spacing;
+      if (filter && !filter(sx, sy)) continue;
+      const s = streamline(sx, sy, len * rand(0.7, 1.3), tol);
+      if (!s) continue;
+      const a = alpha * Math.pow(s.a, 1.15);
+      if (a < 0.04) continue;
+      const mid = (s.pts.length >> 2) * 2;
+      // each string catches the light a little differently; the underlay sits back
+      const shine = id === 0 ? 0.96 : id === 1 ? (Math.random() < 0.5 ? rand(0.91, 0.98) : rand(1.02, 1.11)) : 1;
+      const col = tone(s.r, s.g, s.b, sx, sy).split(',').map(v => Math.min(255, v * shine) | 0).join(',');
+      out.push({ pass: id, pts: s.pts, w: width * rand(0.85, 1.15), style: `rgba(${col},${a.toFixed(3)})`,
+                 mx: s.pts[mid], my: s.pts[mid + 1] });
+    }
+  };
+  pass(0, 5.5 * k, 6.5 * k, 0.9, 17 * k, 55);
+  pass(1, 3.6 * k, 1.5 * k, 0.95, 24 * k, 48);
+  const s = matte.w / L.pw;
+  pass(2, 2.6 * k, 0.85 * k, 0.95, 10 * k, 50, (x, y) => {
+    const X = clamp(Math.floor(x * s), 0, matte.w - 1), Y = clamp(Math.floor(y * s), 0, matte.h - 1);
+    return matte.edge[Y * matte.w + X] >= matte.strong;
+  });
+  return out;
+}
+
+function hilbert(x, y) {
+  let d = 0;
+  for (let s = 128; s > 0; s >>= 1) {
+    const rx = (x & s) ? 1 : 0, ry = (y & s) ? 1 : 0;
+    d += s * s * ((3 * rx) ^ ry);
+    if (!ry) { if (rx) { x = 255 - x; y = 255 - y; } const t = x; x = y; y = t; }
+  }
+  return d;
+}
+
+function strokeThread(g, t, frac, ox, oy) {
+  const p = t.pts, n = p.length / 2;
+  const end = (n - 1) * frac, last = Math.floor(end), f = end - last;
+  g.strokeStyle = t.style; g.lineWidth = t.w;
+  g.beginPath(); g.moveTo(p[0] + ox, p[1] + oy);
+  for (let i = 1; i <= last; i++) {
+    if (i < n - 1 && i < last) g.quadraticCurveTo(p[i * 2] + ox, p[i * 2 + 1] + oy, (p[i * 2] + p[i * 2 + 2]) / 2 + ox, (p[i * 2 + 1] + p[i * 2 + 3]) / 2 + oy);
+    else g.lineTo(p[i * 2] + ox, p[i * 2 + 1] + oy);
+  }
+  let tx = p[last * 2], ty = p[last * 2 + 1];
+  if (f > 0 && last < n - 1) { tx = lerp(tx, p[last * 2 + 2], f); ty = lerp(ty, p[last * 2 + 3], f); g.lineTo(tx + ox, ty + oy); }
+  g.stroke();
+  return [tx, ty];
+}
+
+/* ───────────────────────── 4. layout & layers ───────────────────────── */
+let layer, lg, glowA, glowB, threads = [];
+const PAD = 14;
+
+function computeLayout() {
+  phone = Math.min(W, H) < 600;
+  const aspect = matte.w / matte.h;
+  const nameH = Math.max(34, H * 0.12);
+  const cloudTop = H - (phone ? Math.max(86, H * 0.12) : H * 0.09);
+  const top = phone ? 46 : H * 0.025;
+  let ph = cloudTop - top - nameH * 0.95;
+  let pw = ph * aspect;
+  const maxW = W * (phone ? 0.96 : 0.9);
+  if (pw > maxW) { pw = maxW; ph = pw / aspect; }
+  const total = ph + nameH * 0.95;
+  const py = Math.round(top + Math.max(0, (cloudTop - top - total) / 2));
+  const px = Math.round((W - pw) / 2);
+  L = { px, py, pw: Math.round(pw), ph: Math.round(ph), nameH, nameY: py + ph + nameH * 0.42,
+        thread: clamp(Math.sqrt(pw * ph / (420 * 700)), 0.75, 1.45) };
+}
+
+function makeLayers() {
+  layer = mk((L.pw + PAD * 2) * DPR, (L.ph + PAD * 2) * DPR);
+  lg = layer.getContext('2d');
+  lg.setTransform(DPR, 0, 0, DPR, 0, 0);
+  lg.lineCap = 'round'; lg.lineJoin = 'round';
+  glowA = mk((L.pw + PAD * 2) / 5, (L.ph + PAD * 2) / 5);
+  glowB = mk((L.pw + PAD * 2) / 14 + 8, (L.ph + PAD * 2) / 14 + 8);
+}
+function refreshGlow() {
+  const a = glowA.getContext('2d'), b = glowB.getContext('2d');
+  a.clearRect(0, 0, glowA.width, glowA.height); a.drawImage(layer, 0, 0, glowA.width, glowA.height);
+  b.clearRect(0, 0, glowB.width, glowB.height); b.drawImage(glowA, 4, 4, glowB.width - 8, glowB.height - 8);
+}
+
+/* ───────────────────────── 5. the sky ───────────────────────── */
+let skyC, stars = [], sparkles = [], clouds = [], bank = [], glitter = [], dot = {};
+
+function glowDot(rgb) {
+  const c = mk(32, 32), g = c.getContext('2d'), r = g.createRadialGradient(16, 16, 0, 16, 16, 16);
+  r.addColorStop(0, `rgba(255,255,255,.95)`); r.addColorStop(0.18, `rgba(${rgb},.85)`);
+  r.addColorStop(0.5, `rgba(${rgb},.22)`); r.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = r; g.fillRect(0, 0, 32, 32);
+  return c;
+}
+dot.gold = glowDot('255,204,110'); dot.pink = glowDot('255,130,200'); dot.white = glowDot('200,210,255');
+
+function softBlob(g, x, y, r, rgb, a) {
+  const gr = g.createRadialGradient(x, y, 0, x, y, r);
+  gr.addColorStop(0, `rgba(${rgb},${a})`); gr.addColorStop(0.55, `rgba(${rgb},${a * 0.5})`); gr.addColorStop(1, `rgba(${rgb},0)`);
+  g.fillStyle = gr; g.fillRect(x - r, y - r, r * 2, r * 2);
+}
+function cloudSprite(w, h, body, light, a) {
+  const c = mk(w, h), g = c.getContext('2d');
+  for (let i = 0; i < 46; i++) {
+    const t = rand(), r = h * rand(0.16, 0.34) * (1 - Math.abs(t - 0.5) * 0.8);
+    const x = r + t * (w - 2 * r);                               // every puff fully inside the sprite
+    const y = clamp(h * 0.62 - Math.sin(t * Math.PI) * h * rand(0, 0.28), r, h - r);
+    softBlob(g, x, y, r, body, a);
+    const r2 = r * 0.65;
+    softBlob(g, x, clamp(y - r * 0.28, r2, h - r2), r2, light, a * 0.45);
+  }
+  return c;
+}
+
+function buildSky() {
+  skyC = mk(W * DPR, H * DPR);
+  const g = skyC.getContext('2d'); g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const gr = g.createLinearGradient(0, 0, 0, H);
+  gr.addColorStop(0, '#030208'); gr.addColorStop(0.45, '#0b0720'); gr.addColorStop(0.78, '#1b0d38'); gr.addColorStop(1, '#2e1650');
+  g.fillStyle = gr; g.fillRect(0, 0, W, H);
+  const R = Math.max(W, H);
+  for (const [x, y, r, c, a] of [[0.12, 0.3, 0.42, '60,100,220', 0.13], [0.86, 0.22, 0.38, '210,60,170', 0.11], [0.78, 0.68, 0.45, '70,90,210', 0.1], [0.2, 0.76, 0.4, '200,70,190', 0.1], [0.55, 0.05, 0.3, '80,80,190', 0.07]])
+    softBlob(g, x * W, y * H, r * R, c, a);
+  const n = Math.round(clamp(W * H / 3200, 220, 520));
+  for (let i = 0; i < n; i++) {
+    g.fillStyle = `rgba(${pick(['255,255,255', '200,215,255', '255,220,240', '255,236,200'])},${rand(0.2, 0.85).toFixed(2)})`;
+    g.beginPath(); g.arc(rand(W), rand(H * 0.92), Math.pow(rand(), 3) * 1.3 + 0.35, 0, TAU); g.fill();
+  }
+  sparkles = Array.from({ length: phone ? 24 : 44 }, () => ({ x: rand(W), y: rand(H * 0.82), r: rand(2.5, 7), s: rand(0.5, 1.7), p: rand(TAU), c: pick(['255,255,255', '255,210,240', '255,230,180', '200,215,255']) }));
+  const moon = [0, 1, 2].map(() => cloudSprite(480, 180, '110,110,165', '180,185,230', 0.13));
+  clouds = Array.from({ length: 6 }, (_, i) => ({ img: moon[i % 3], x: rand(-0.3, 1) * W, y: H * (0.04 + i * 0.12) + rand(-30, 30), w: rand(0.35, 0.6) * Math.max(W, 700), s: rand(3, 9), a: rand(0.35, 0.7) }));
+  const low = [0, 1, 2].map(() => cloudSprite(420, 200, '104,86,138', '170,150,200', 0.26));
+  const count = Math.ceil(W / 130) + 4;
+  bank = [];
+  for (let row = 0; row < 3; row++) for (let i = 0; i < count; i++) {
+    const w = rand(260, 400) * (phone ? 0.75 : 1), h = w * 0.48;
+    bank.push({ img: low[(i + row) % 3], x: i / count * (W + w) - w / 2 + rand(-40, 40), y: H - h * (0.8 - row * 0.17) + rand(-8, 8), w, h, s: (row + 1) * rand(1.2, 2.6), a: 0.55 + row * 0.14 });
+  }
+  glitter = Array.from({ length: phone ? 55 : 110 }, () => newGlitter(true));
+}
+function newGlitter(anywhere) {
+  return { x: rand(W), y: anywhere ? rand(H) : H + 10, v: rand(8, 28), r: rand(2, 6), p: rand(TAU), img: Math.random() < 0.55 ? dot.gold : dot.pink };
+}
+
+function star4(g, x, y, r) {
+  g.beginPath(); g.moveTo(x, y - r);
+  g.quadraticCurveTo(x, y, x + r, y); g.quadraticCurveTo(x, y, x, y + r);
+  g.quadraticCurveTo(x, y, x - r, y); g.quadraticCurveTo(x, y, x, y - r);
+  g.fill();
+}
+
+function drawSky(g, dt) {
+  g.drawImage(skyC, 0, 0, skyC.width / DPR, skyC.height / DPR);
+  for (const s of sparkles) {
+    const k = Math.pow(0.5 + 0.5 * Math.sin(clock * s.s + s.p), 3);
+    g.fillStyle = `rgba(${s.c},${0.15 + 0.8 * k})`;
+    star4(g, s.x, s.y, s.r * (0.45 + 0.75 * k));
+  }
+  for (const c of clouds) {
+    c.x += c.s * dt; if (c.x > W) c.x = -c.w;
+    g.globalAlpha = c.a; g.drawImage(c.img, c.x, c.y, c.w, c.w * 0.375);
+  }
+  g.globalAlpha = 1;
+  // faint violet glow behind the portrait
+  const cx = L.px + L.pw / 2, cy = L.py + L.ph * 0.45;
+  g.save(); g.translate(cx, cy); g.scale(1, L.ph / L.pw);
+  softBlob(g, 0, 0, L.pw * 0.85, '140,90,220', 0.2 + 0.02 * Math.sin(clock * 0.8));
+  g.restore();
+}
+function drawBank(g, dt) {
+  for (const c of bank) {
+    c.x += c.s * dt; if (c.x > W) c.x = -c.w;
+    g.globalAlpha = c.a; g.drawImage(c.img, c.x, c.y + Math.sin(clock * 0.3 + c.w) * 3, c.w, c.h);
+  }
+  g.globalAlpha = 1;
+}
+function drawGlitter(g, dt) {
+  g.globalCompositeOperation = 'lighter';
+  for (let i = 0; i < glitter.length; i++) {
+    const p = glitter[i];
+    p.y -= p.v * dt; p.x += Math.sin(clock * 0.9 + p.p) * 6 * dt;
+    if (p.y < -10) glitter[i] = newGlitter(false);
+    g.globalAlpha = 0.25 + 0.5 * Math.abs(Math.sin(clock * 2.1 + p.p));
+    g.drawImage(p.img, p.x - p.r, p.y - p.r, p.r * 2, p.r * 2);
+  }
+  g.globalAlpha = 1; g.globalCompositeOperation = 'source-over';
+}
+
+/* ───────────────────────── 6. the cupids ───────────────────────── */
+const FRAMES = 24;
+let cupidFrames = [], CS = 60;               // sprite size on screen
+const NEEDLE = { x: 0.41, y: 0.12 };         // needle tip, relative to the sprite centre (facing right)
+
+function drawCupid(g, phase) {               // drawn in a 100 x 100 box, facing right
+  const flap = Math.sin(phase), bob = Math.sin(phase) * 1.2;
+  softBlob(g, 48, 50, 47, '255,130,205', 0.34);
+  g.translate(0, -bob);
+  const ellipse = (x, y, rx, ry, rot, fill) => { g.fillStyle = fill; g.beginPath(); g.ellipse(x, y, rx, ry, rot, 0, TAU); g.fill(); };
+  const wing = (x, y, scale, base, tint) => {
+    g.save(); g.translate(x, y); g.rotate(base + flap * 0.55); g.scale(scale, scale * (0.82 + 0.18 * Math.cos(phase)));
+    g.fillStyle = tint; g.strokeStyle = 'rgba(215,150,225,.85)'; g.lineWidth = 0.8;
+    for (const [len, ang, wid] of [[27, -0.55, 6.2], [25, -0.2, 6], [21, 0.15, 5.4], [16, 0.5, 4.8]]) {
+      g.save(); g.rotate(ang); g.beginPath(); g.ellipse(-len / 2, 0, len / 2, wid / 1.2, 0, 0, TAU); g.fill(); g.stroke(); g.restore();
+    }
+    ellipse(-7, -2, 9, 6, -0.3, '#fff');
+    g.restore();
+  };
+  wing(40, 55, 0.85, 0.65, '#eadcff');
+  const skin = '#ff9fc6', shade = '#f584b2';
+  // legs
+  g.strokeStyle = shade; g.lineCap = 'round'; g.lineWidth = 7.5;
+  g.beginPath(); g.moveTo(43, 71); g.quadraticCurveTo(36, 80, 29, 81 + flap * 1.5); g.stroke();
+  g.strokeStyle = skin;
+  g.beginPath(); g.moveTo(49, 72); g.quadraticCurveTo(47, 83, 39, 87 - flap * 1.5); g.stroke();
+  // body
+  ellipse(48, 63, 12, 13.5, 0.25, skin);
+  // lilac sash
+  g.strokeStyle = '#b794f6'; g.lineWidth = 5.5;
+  g.beginPath(); g.moveTo(40, 54); g.quadraticCurveTo(51, 62, 57, 71); g.stroke();
+  g.lineWidth = 6.5; g.beginPath(); g.moveTo(39, 70); g.quadraticCurveTo(49, 76, 57, 71); g.stroke();
+  g.lineWidth = 3; g.beginPath(); g.moveTo(40, 71); g.quadraticCurveTo(31, 72, 27, 68 + flap * 3); g.stroke();
+  wing(42, 58, 1, 0.25, '#fff7ff');
+  // head
+  const head = g.createRadialGradient(58, 33, 3, 54, 37, 23);
+  head.addColorStop(0, '#ffc3dc'); head.addColorStop(1, '#ff97c0');
+  ellipse(54, 37, 20.5, 19.5, 0, head);
+  // golden curls
+  const curl = (x, y, r) => {
+    ellipse(x, y, r, r, 0, '#ffcf4d');
+    g.strokeStyle = '#e8a21f'; g.lineWidth = 1.1; g.beginPath(); g.arc(x + 0.4, y + 0.4, r * 0.55, 0.3, 4.4); g.stroke();
+    ellipse(x - r * 0.3, y - r * 0.4, r * 0.25, r * 0.2, 0, '#fff0a8');
+  };
+  for (const c of [[36, 40, 5.5], [34.5, 32, 6.5], [38, 24, 7], [45, 19.5, 7], [54, 17.5, 7.2], [63, 20, 6.4], [69.5, 25, 5], [44, 27, 5], [53, 23.5, 4.6]]) curl(...c);
+  // eyes
+  for (const [x, rx] of [[55.5, 4.1], [68, 3.5]]) {
+    ellipse(x, 38.5, rx, 5.1, 0, '#3a1838');
+    ellipse(x + rx * 0.3, 36.4, rx * 0.42, 1.8, 0, '#fff');
+    ellipse(x - rx * 0.35, 41, rx * 0.2, 0.9, 0, '#fff');
+  }
+  ellipse(50, 45.5, 4.2, 2.6, 0, 'rgba(255,60,130,.5)');
+  ellipse(71, 45, 3, 2.3, 0, 'rgba(255,60,130,.5)');
+  g.strokeStyle = '#a82a62'; g.lineWidth = 1.4;
+  g.beginPath(); g.arc(62.5, 45.3, 3.6, 0.45, 2.6); g.stroke();
+  // needle with a pink heart at its tip, held in a little hand
+  g.strokeStyle = '#ffd35c'; g.lineWidth = 2.2;
+  g.beginPath(); g.moveTo(58, 68); g.lineTo(89, 62); g.stroke();
+  g.fillStyle = '#ff5fae';
+  heart(g, 91, 61.7, 4.4);
+  g.strokeStyle = skin; g.lineWidth = 6;
+  g.beginPath(); g.moveTo(52, 59); g.quadraticCurveTo(58, 68, 67, 66); g.stroke();
+  ellipse(68, 66, 3.8, 3.5, 0, '#ffadd0');
+}
+function heart(g, x, y, r) {
+  g.beginPath(); g.moveTo(x, y + r);
+  g.bezierCurveTo(x - r * 1.7, y - r * 0.2, x - r * 0.7, y - r * 1.3, x, y - r * 0.35);
+  g.bezierCurveTo(x + r * 0.7, y - r * 1.3, x + r * 1.7, y - r * 0.2, x, y + r);
+  g.fill();
+}
+function buildCupids() {
+  CS = phone ? 46 : clamp(H * 0.082, 54, 78);
+  cupidFrames = [];
+  for (let i = 0; i < FRAMES; i++) {
+    const c = mk(CS * DPR, CS * DPR), g = c.getContext('2d');
+    g.scale(CS * DPR / 100, CS * DPR / 100);
+    drawCupid(g, i / FRAMES * TAU);
+    cupidFrames.push(c);
+  }
+}
+
+class Cupid {
+  constructor(x, y) {
+    this.x = x; this.y = y; this.vx = 0; this.vy = 0; this.tx = x; this.ty = y;
+    this.face = x < W / 2 ? 1 : -1; this.want = this.face; this.lean = 0;
+    this.phase = rand(TAU); this.rate = rand(13, 17); this.omega = rand(5.6, 7.2);
+    this.nx = x; this.ny = y;                  // softened needle point
+    this.gone = false;
+  }
+  fly(dt) {                                    // critically damped spring, small sub-steps
+    const n = Math.max(1, Math.ceil(dt / (1 / 120))), h = dt / n, w = this.omega;
+    for (let i = 0; i < n; i++) {
+      this.vx += (w * w * (this.tx - this.x) - 2 * w * this.vx) * h;
+      this.vy += (w * w * (this.ty - this.y) - 2 * w * this.vy) * h;
+      this.x += this.vx * h; this.y += this.vy * h;
+    }
+    this.face += clamp(this.want - this.face, -dt * 4, dt * 4);
+    this.lean += (clamp(this.vx * 0.0011, -0.32, 0.32) - this.lean) * (1 - Math.exp(-dt * 6));
+    this.phase += dt * this.rate * (1 + Math.min(0.5, Math.hypot(this.vx, this.vy) / 600));
+  }
+  turnToward(v) { if (v > 28) this.want = 1; else if (v < -28) this.want = -1; }
+  get sx() { return Math.sin(this.face * Math.PI / 2); }
+  tip() {
+    const x = NEEDLE.x * CS * this.sx, y = NEEDLE.y * CS, c = Math.cos(this.lean), s = Math.sin(this.lean);
+    return [this.x + x * c - y * s, this.y + x * s + y * c + Math.sin(clock * 3 + this.phase * 0.05) * 1.2];
+  }
+  draw(g) {
+    if (this.x < -CS || this.x > W + CS || this.y < -CS || this.y > H + CS) return;
+    const f = cupidFrames[((this.phase / TAU * FRAMES) | 0) % FRAMES];
+    g.save();
+    g.translate(this.x, this.y + Math.sin(clock * 3 + this.phase * 0.05) * 1.2);
+    g.rotate(this.lean);
+    const s = this.sx;
+    g.scale(Math.abs(s) < 0.12 ? (s < 0 ? -0.12 : 0.12) : s, 1);
+    g.drawImage(f, -CS / 2, -CS / 2, CS, CS);
+    g.restore();
+  }
+}
+
+function offscreenPoint(fromX, fromY) {
+  const a = Math.atan2(fromY - H * 0.55, fromX - W / 2) + rand(-0.45, 0.45), r = Math.hypot(W, H) * 0.75;
+  return [W / 2 + Math.cos(a) * r, H * 0.45 + Math.sin(a) * r * 0.8 - rand(0, H * 0.2)];
+}
+
+/* ───────────────────────── 7. particles ───────────────────────── */
+let parts = [];
+function addPart(p) { if (parts.length < 900) parts.push(p); }
+function burstHearts(x, y) {
+  for (let i = 0; i < 16; i++) {
+    const a = rand(TAU), v = rand(40, 170);
+    addPart({ heart: true, x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 60, g: 70, drag: 1.4, life: rand(0.9, 1.7), age: 0, r: rand(4, 10), c: pick(['#ff6fb5', '#ff9fd0', '#ffd36a', '#d6a8ff']) });
+  }
+  Music.pluck(0.2); Music.pluck(0.35, 0.09); Music.pluck(0.5, 0.18);
+}
+function shower() {
+  const n = phone ? 150 : 280;
+  for (let i = 0; i < n; i++) {
+    const x = L.px + L.pw / 2 + rand(-0.36, 0.36) * L.pw, y = L.py + rand(0.08, 0.85) * L.ph;
+    const a = Math.atan2(y - (L.py + L.ph / 2), x - (L.px + L.pw / 2)) + rand(-0.5, 0.5), v = rand(18, 90);
+    addPart({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v - 15, g: 16, drag: 0.6, life: rand(1.8, 4), age: -rand(0, 1.2), r: rand(2.5, 7), img: Math.random() < 0.55 ? dot.gold : dot.pink });
+  }
+}
+function drawParts(g, dt) {
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const p = parts[i];
+    p.age += dt;
+    if (p.age < 0) continue;
+    if (p.age > p.life) { parts[i] = parts[parts.length - 1]; parts.pop(); continue; }
+    const d = Math.exp(-p.drag * dt);
+    p.vx *= d; p.vy = p.vy * d + p.g * dt; p.x += p.vx * dt; p.y += p.vy * dt;
+    const a = Math.min(1, p.age * 6) * (1 - smooth((p.age / p.life - 0.55) / 0.45));
+    g.globalAlpha = a;
+    if (p.heart) { g.fillStyle = p.c; heart(g, p.x, p.y, p.r); }
+    else {
+      g.globalCompositeOperation = 'lighter';
+      const r = p.r * (0.75 + 0.35 * Math.sin(p.age * 11 + p.r * 9));
+      g.drawImage(p.img, p.x - r, p.y - r, r * 2, r * 2);
+      g.globalCompositeOperation = 'source-over';
+    }
+  }
+  g.globalAlpha = 1;
+}
+
+/* ───────────────────────── 8. the name ───────────────────────── */
+let nameArt = null;
+const SCRIPT_FONT = '"Snell Roundhand","Savoye LET","Segoe Script","Dancing Script","Great Vibes","Apple Chancery","Brush Script MT",cursive';
+
+function buildName() {
+  const probe = mk(10, 10).getContext('2d');
+  let size = L.nameH * 1.02;
+  const font = s => `bold ${s}px ${SCRIPT_FONT}`;
+  probe.font = font(size);
+  let m = probe.measureText(personName);
+  const width = mm => Math.max(mm.width, (mm.actualBoundingBoxLeft || 0) + (mm.actualBoundingBoxRight || 0));
+  const maxW = W * 0.86;
+  if (width(m) > maxW) { size *= maxW / width(m); probe.font = font(size); m = probe.measureText(personName); }
+  const pad = size * 0.4;
+  const asc = Math.max(m.actualBoundingBoxAscent || 0, size * 0.75), desc = Math.max(m.actualBoundingBoxDescent || 0, size * 0.25);
+  const left = m.actualBoundingBoxLeft || 0;
+  const w = Math.ceil(width(m) + pad * 2), h = Math.ceil(asc + desc + pad * 2);
+  const bx = pad + left, by = pad + asc;
+
+  const art = mk(w * DPR, h * DPR), g = art.getContext('2d');
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  g.font = font(size); g.lineJoin = 'round'; g.lineCap = 'round';
+  const grad = g.createLinearGradient(pad, 0, w - pad, 0);
+  grad.addColorStop(0, '#ff8fcf'); grad.addColorStop(0.5, '#ffdc8a'); grad.addColorStop(1, '#c9a6ff');
+  g.fillStyle = grad;
+  g.shadowColor = 'rgba(255,110,205,.95)'; g.shadowBlur = size * 0.24 * DPR; g.fillText(personName, bx, by);
+  g.shadowColor = 'rgba(190,140,255,.8)'; g.shadowBlur = size * 0.1 * DPR; g.fillText(personName, bx, by);
+  g.shadowBlur = 0; g.fillText(personName, bx, by);
+  // outline of fine coloured threads
+  for (const [col, ox, oy, dash] of [['rgba(255,120,200,.9)', -0.9, 0.5, [9, 3]], ['rgba(255,224,130,.95)', 0.8, -0.6, [13, 4]], ['rgba(190,160,255,.9)', 0.3, 0.9, [7, 3]], ['rgba(255,255,255,.75)', -0.2, -0.3, [3, 8]]]) {
+    g.strokeStyle = col; g.lineWidth = Math.max(0.6, size * 0.009); g.setLineDash(dash); g.strokeText(personName, bx + ox, by + oy);
+  }
+  g.setLineDash([]);
+
+  // centre-lines for the pen
+  const k = Math.min(2, 150 / size);
+  const sk = mk(w * k, h * k), sg = sk.getContext('2d', { willReadFrequently: true });
+  sg.scale(k, k); sg.font = font(size); sg.fillStyle = '#fff'; sg.fillText(personName, bx, by);
+  const data = sg.getImageData(0, 0, sk.width, sk.height).data;
+  const sw = sk.width, sh = sk.height, bin = new Uint8Array(sw * sh);
+  for (let y = 1; y < sh - 1; y++) for (let x = 1; x < sw - 1; x++) bin[y * sw + x] = data[(y * sw + x) * 4 + 3] > 100 ? 1 : 0;
+  thin(bin, sw, sh);
+  const strokes = traceStrokes(bin, sw, sh, size * k).map(s => s.map(p => [p[0] / k, p[1] / k]));
+
+  const mask = mk(w * DPR, h * DPR), shown = mk(w * DPR, h * DPR);
+  const br = size * 0.13;
+  const brush = mk(br * 2 * DPR, br * 2 * DPR), bg = brush.getContext('2d');
+  const rg = bg.createRadialGradient(br * DPR, br * DPR, 0, br * DPR, br * DPR, br * DPR);
+  rg.addColorStop(0, 'rgba(255,255,255,1)'); rg.addColorStop(0.6, 'rgba(255,255,255,.95)'); rg.addColorStop(1, 'rgba(255,255,255,0)');
+  bg.fillStyle = rg; bg.fillRect(0, 0, brush.width, brush.height);
+
+  const x = Math.round((W - w) / 2), y = Math.round(L.nameY - h / 2);
+  // timeline: strokes at pen speed, with little hops between them
+  const total = strokes.reduce((a, s) => a + pathLen(s), 0) || 1;
+  const speed = total / 4.6;
+  const plan = [];
+  let t = 0, prev = null;
+  for (const s of strokes) {
+    if (prev) {
+      const gap = Math.hypot(s[0][0] - prev[0], s[0][1] - prev[1]);
+      const d = clamp(gap / (speed * 3), 0.05, 0.22);
+      plan.push({ hop: true, a: prev, b: s[0], t0: t, d }); t += d;
+    }
+    const len = pathLen(s), d = Math.max(0.04, len / speed);
+    plan.push({ pts: s, len, t0: t, d }); t += d;
+    prev = s[s.length - 1];
+  }
+  nameArt = { art, mask, shown, brush, br, x, y, w, h, plan, dur: t, size, done: 0, last: null, dirty: true, full: 0 };
+}
+const pathLen = s => { let l = 0; for (let i = 1; i < s.length; i++) l += Math.hypot(s[i][0] - s[i - 1][0], s[i][1] - s[i - 1][1]); return l; };
+
+function thin(a, w, h) {                       // Zhang-Suen
+  let list = [];
+  for (let i = 0; i < a.length; i++) if (a[i]) list.push(i);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let step = 0; step < 2; step++) {
+      const del = [];
+      for (const p of list) {
+        if (!a[p]) continue;
+        const n = [a[p - w], a[p - w + 1], a[p + 1], a[p + w + 1], a[p + w], a[p + w - 1], a[p - 1], a[p - w - 1]];
+        let B = 0, A = 0;
+        for (let i = 0; i < 8; i++) { B += n[i]; if (!n[i] && n[(i + 1) % 8]) A++; }
+        if (B < 2 || B > 6 || A !== 1) continue;
+        if (step === 0 ? (n[0] && n[2] && n[4]) || (n[2] && n[4] && n[6]) : (n[0] && n[2] && n[6]) || (n[0] && n[4] && n[6])) continue;
+        del.push(p);
+      }
+      if (del.length) { changed = true; for (const p of del) a[p] = 0; }
+    }
+    list = list.filter(p => a[p]);
+  }
+}
+function traceStrokes(a, w, h, size) {
+  const off = [-w, 1, w, -1, -w + 1, w + 1, w - 1, -w - 1];
+  const nbs = (p, set) => off.map(o => p + o).filter(q => set[q]);
+  const junction = new Uint8Array(a.length);
+  for (let p = 0; p < a.length; p++) {
+    if (!a[p]) continue;
+    const ring = [-w, -w + 1, 1, w + 1, w, w - 1, -1, -w - 1].map(o => a[p + o]);
+    let cross = 0; for (let i = 0; i < 8; i++) if (!ring[i] && ring[(i + 1) % 8]) cross++;
+    if (cross >= 3) junction[p] = 1;
+  }
+  const left = a.slice();
+  for (let p = 0; p < a.length; p++) if (junction[p]) left[p] = 0;
+  const strokes = [];
+  const walk = start => {
+    const path = [start]; left[start] = 0;
+    let p = start, dx = 1, dy = 0;
+    for (;;) {
+      const c = nbs(p, left);
+      if (!c.length) break;
+      let best = c[0], score = -1e9;
+      for (const q of c) {
+        const vx = q % w - p % w, vy = ((q / w) | 0) - ((p / w) | 0), l = Math.hypot(vx, vy);
+        const s = (vx * dx + vy * dy) / l - l * 0.3;
+        if (s > score) { score = s; best = q; }
+      }
+      dx = dx * 0.6 + (best % w - p % w) * 0.4; dy = dy * 0.6 + (((best / w) | 0) - ((p / w) | 0)) * 0.4;
+      p = best; left[p] = 0; path.push(p);
+    }
+    return path;
+  };
+  const pts = [];
+  for (let p = 0; p < a.length; p++) if (left[p]) pts.push(p);
+  pts.sort((p, q) => (p % w) - (q % w) || p - q);
+  for (const p of pts) if (left[p] && nbs(p, left).length <= 1) strokes.push(walk(p));
+  for (const p of pts) if (left[p]) strokes.push(walk(p));        // closed loops (the o's)
+  const maxLen = Math.round(size * 0.9), out = [];
+  for (const s of strokes) {
+    if (s.length < 3 && strokes.length > 4) continue;
+    const parts = Math.ceil(s.length / maxLen), n = Math.ceil(s.length / parts);
+    for (let i = 0; i < s.length; i += n) {
+      const seg = s.slice(i, i + n + 1).map(p => [p % w, (p / w) | 0]);
+      if (seg.length === 1) seg.push([seg[0][0] + 0.5, seg[0][1]]);
+      out.push(seg);
+    }
+  }
+  // left to right, letter by letter
+  const key = s => Math.min(...s.map(p => p[0])) * 0.6 + s.reduce((t, p) => t + p[0], 0) / s.length * 0.4;
+  out.sort((p, q) => key(p) - key(q));
+  return out;
+}
+
+function penAt(time) {
+  const N = nameArt;
+  for (const s of N.plan) {
+    if (time > s.t0 + s.d) continue;
+    const f = clamp((time - s.t0) / s.d, 0, 1);
+    if (s.hop) return { x: lerp(s.a[0], s.b[0], smooth(f)), y: lerp(s.a[1], s.b[1], smooth(f)) - Math.sin(f * Math.PI) * N.size * 0.16, down: false };
+    let d = f * s.len;
+    for (let i = 1; i < s.pts.length; i++) {
+      const a = s.pts[i - 1], b = s.pts[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
+      if (d <= l) return { x: lerp(a[0], b[0], d / (l || 1)), y: lerp(a[1], b[1], d / (l || 1)), down: true };
+      d -= l;
+    }
+    const e = s.pts[s.pts.length - 1];
+    return { x: e[0], y: e[1], down: true };
+  }
+  const last = N.plan[N.plan.length - 1], e = last.pts[last.pts.length - 1];
+  return { x: e[0], y: e[1], down: false };
+}
+function inkUpTo(time) {
+  const N = nameArt, g = N.mask.getContext('2d');
+  const stamp = (x, y) => g.drawImage(N.brush, (x - N.br) * DPR, (y - N.br) * DPR);
+  const end = Math.min(time, N.dur);
+  while (N.done < end) {
+    N.done = Math.min(end, N.done + 0.004);
+    const p = penAt(N.done);
+    if (!p.down) { N.last = null; continue; }
+    if (N.last) {
+      const d = Math.hypot(p.x - N.last.x, p.y - N.last.y), n = Math.ceil(d / (N.br * 0.25));
+      for (let i = 1; i <= n; i++) stamp(lerp(N.last.x, p.x, i / n), lerp(N.last.y, p.y, i / n));
+    } else stamp(p.x, p.y);
+    N.last = p;
+    N.dirty = true;
+  }
+}
+function drawName(g, alpha, dy) {
+  const N = nameArt;
+  if (!N) return;
+  if (N.dirty) {
+    const s = N.shown.getContext('2d');
+    s.globalCompositeOperation = 'source-over'; s.clearRect(0, 0, N.shown.width, N.shown.height);
+    s.drawImage(N.art, 0, 0);
+    s.globalCompositeOperation = 'destination-in'; s.drawImage(N.mask, 0, 0);
+    s.globalCompositeOperation = 'source-over';
+    N.dirty = false;
+  }
+  g.globalAlpha = alpha * (1 - N.full);
+  g.drawImage(N.shown, N.x, N.y + dy, N.w, N.h);
+  if (N.full > 0) {                               // make sure no tiny corner of a letter is missing
+    g.globalAlpha = alpha * N.full;
+    g.drawImage(N.art, N.x, N.y + dy, N.w, N.h);
+    g.globalCompositeOperation = 'lighter';
+    g.globalAlpha = alpha * N.full * (0.12 + 0.08 * Math.sin(clock * 1.6));
+    g.drawImage(N.art, N.x, N.y + dy, N.w, N.h);
+    g.globalCompositeOperation = 'source-over';
+  }
+  g.globalAlpha = 1;
+}
+
+/* ───────────────────────── 9. music ───────────────────────── */
+const Music = (() => {
+  const BEAT = 60 / 68, BAR = BEAT * 4;
+  // D  Bm7  Gmaj7  Asus  F#m7  Bm7  Em9  A
+  const CHORDS = [
+    { bass: 38, notes: [62, 66, 69, 76] }, { bass: 35, notes: [59, 62, 66, 69] },
+    { bass: 31, notes: [59, 62, 66, 67] }, { bass: 33, notes: [57, 62, 64, 69] },
+    { bass: 30, notes: [57, 61, 64, 66] }, { bass: 35, notes: [59, 62, 66, 69] },
+    { bass: 28, notes: [59, 62, 66, 67] }, { bass: 33, notes: [57, 61, 64, 69] }];
+  // bell melody: [beat, midi, length in beats]
+  const MELODY = [
+    [[0, 78, 2], [2, 81, 1], [3, 76, 1]], [[0, 74, 3], [3, 78, 1]], [[0, 79, 2], [2, 78, 1], [3, 74, 1]], [[0, 76, 4]],
+    [[0, 81, 2], [2, 85, 1], [3, 81, 1]], [[0, 83, 2], [2, 78, 2]], [[0, 79, 1.5], [1.5, 78, .5], [2, 76, 1], [3, 74, 1]], [[0, 76, 2], [2, 73, 2]]];
+  let ac = null, master, dry, wet, timer = null, nextBar = 0, barNo = 0, barStart = 0, chord = CHORDS[0], lastPluck = 0;
+  let on = store.get('cupidSound') !== 'off';
+  const hz = m => 440 * Math.pow(2, (m - 69) / 12);
+
+  function init() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    ac = new AC();
+    master = ac.createGain(); master.gain.value = 0;
+    const comp = ac.createDynamicsCompressor();
+    master.connect(comp); comp.connect(ac.destination);
+    dry = ac.createGain(); dry.gain.value = 0.75; dry.connect(master);
+    const rev = ac.createConvolver(), len = Math.floor(ac.sampleRate * 4.5), ir = ac.createBuffer(2, len, ac.sampleRate);
+    for (let c = 0; c < 2; c++) {
+      const d = ir.getChannelData(c); let lp = 0;
+      for (let i = 0; i < len; i++) { lp += (Math.random() * 2 - 1 - lp) * 0.45; d[i] = lp * Math.pow(1 - i / len, 2.8); }
+    }
+    rev.buffer = ir;
+    wet = ac.createGain(); wet.gain.value = 0.7; wet.connect(rev); rev.connect(master);
+    nextBar = ac.currentTime + 0.12;
+    timer = setInterval(schedule, 120);
+    schedule();
+    return true;
+  }
+  function voice(type, f, t, attack, peak, release, dest, detune, hold) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type; o.frequency.value = f; if (detune) o.detune.value = detune;
+    g.gain.setValueAtTime(0, t);
+    g.gain.linearRampToValueAtTime(peak, t + attack);
+    if (hold) g.gain.setValueAtTime(peak, t + attack + hold);
+    g.gain.exponentialRampToValueAtTime(0.0001, t + attack + (hold || 0) + release);
+    o.connect(g); (Array.isArray(dest) ? dest : [dest]).forEach(d => g.connect(d));
+    o.start(t); o.stop(t + attack + (hold || 0) + release + 0.05);
+  }
+  function bell(m, t, vol) {
+    voice('sine', hz(m), t, 0.006, vol, 2.4, [dry, wet]);
+    voice('sine', hz(m) * 2.76, t, 0.004, vol * 0.22, 0.8, wet);
+    voice('sine', hz(m) * 2, t, 0.008, vol * 0.15, 1.3, wet);
+  }
+  function box(m, t, vol) {
+    voice('sine', hz(m), t, 0.004, vol, 1.1, [dry, wet]);
+    voice('triangle', hz(m) * 3, t, 0.002, vol * 0.12, 0.25, wet);
+  }
+  function schedule() {
+    if (!ac) return;
+    if (nextBar < ac.currentTime - 0.5) nextBar = ac.currentTime + 0.1;
+    while (nextBar < ac.currentTime + 0.5) {
+      const i = barNo % 8, ch = CHORDS[i], t = nextBar;
+      // warm detuned string pad
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 950; lp.Q.value = 0.4;
+      lp.connect(dry); lp.connect(wet);
+      for (const m of ch.notes) for (const det of [-9, 8]) voice('sawtooth', hz(m), t, 1.1, 0.011, 1.5, lp, det, BAR - 1.4);
+      voice('sine', hz(ch.bass), t, 0.25, 0.14, BEAT * 1.9, dry);
+      voice('sine', hz(ch.bass + (i % 2 ? 7 : 12)), t + BEAT * 2, 0.25, 0.085, BEAT * 1.9, dry);
+      const arp = [0, 1, 2, 3, 2, 1, 3, 2];
+      for (let k = 0; k < 8; k++) box(ch.notes[arp[k]] + 12, t + k * BEAT / 2 + rand(0, 0.012), k % 4 === 0 ? 0.04 : 0.027);
+      for (const [b, m] of MELODY[i]) bell(m, t + b * BEAT, 0.065);
+      const at = Math.max(0, (t - ac.currentTime) * 1000);
+      setTimeout(() => { chord = ch; barStart = t; }, at);
+      nextBar += BAR; barNo++;
+    }
+  }
+  function ramp() {
+    if (!ac) return;
+    const g = master.gain;
+    g.cancelScheduledValues(ac.currentTime);
+    g.setValueAtTime(g.value, ac.currentTime);
+    g.linearRampToValueAtTime(on ? 0.85 : 0, ac.currentTime + (on ? 1.2 : 0.25));
+  }
+  return {
+    get on() { return on; },
+    get started() { return !!ac; },
+    start() { if (!ac) { if (!init()) return; ramp(); } if (ac.state !== 'running' && !document.hidden) ac.resume(); },
+    set(v) { on = v; store.set('cupidSound', v ? 'on' : 'off'); if (on) this.start(); ramp(); },
+    // a soft harp pluck, always a note of the chord that is playing
+    pluck(pos, delay = 0) {
+      if (!ac || !on || ac.state !== 'running') return;
+      const t = ac.currentTime + delay;
+      if (!delay && t - lastPluck < 0.17) return;
+      lastPluck = t;
+      const notes = chord.notes.concat(chord.notes.map(n => n + 12));
+      const m = notes[clamp(Math.floor(pos * notes.length + rand(-1, 1)), 0, notes.length - 1)] + 12;
+      voice('triangle', hz(m), t, 0.004, 0.035, 0.7, [dry, wet]);
+      voice('sine', hz(m) * 2, t, 0.003, 0.012, 0.3, wet);
+    },
+    // rising run while the name is written
+    run(seconds) {
+      if (!ac || !on) return;
+      const n = 12, t0 = ac.currentTime;
+      for (let i = 0; i < n; i++) {
+        const t = t0 + i * seconds / n;
+        let bars = Math.floor((t - barStart) / BAR); bars = Math.max(0, bars);
+        const ch = CHORDS[(Math.max(0, CHORDS.indexOf(chord)) + bars) % 8];
+        box(ch.notes[i % 4] + 12 * Math.floor(i / 4) + 12, t, 0.05);
+      }
+    },
+    suspend() { if (ac) ac.suspend(); },
+    resume() { if (ac && on) ac.resume(); }
+  };
+})();
+
+/* ───────────────────────── 10. the show ───────────────────────── */
+const WEAVE = 15, ENTER = 1.7, GROW = 0.32;
+let S = null;                               // show state
+let cupids = [];
+
+function startShow() {
+  parts = [];
+  lg.clearRect(0, 0, layer.width / DPR, layer.height / DPR);
+  refreshGlow();
+  buildName();
+  const N = phone ? 16 : 28;
+  for (const t of threads) {
+    t.h = hilbert(clamp(Math.floor(t.mx / Math.max(L.pw, L.ph) * 255), 0, 255), clamp(Math.floor(t.my / Math.max(L.pw, L.ph) * 255), 0, 255));
+    t.cost = 6 + t.pts.length / 2;
+  }
+  const sorted = threads.slice().sort((a, b) => a.h - b.h);
+  const total = sorted.reduce((a, t) => a + t.cost, 0);
+  const patches = Array.from({ length: N }, () => []);
+  let acc = 0;
+  for (const t of sorted) { patches[Math.min(N - 1, Math.floor((acc + t.cost / 2) / total * N))].push(t); acc += t.cost; }
+
+  cupids = patches.map((list, i) => {
+    list.sort((a, b) => a.pass - b.pass || a.h - b.h);
+    let work = 0;
+    for (const t of list) { work += t.cost; t.at = work; }
+    const side = i % 4;
+    const sx = side === 0 ? -80 : side === 1 ? W + 80 : rand(W);
+    const sy = side < 2 ? rand(H * 0.9) : side === 2 ? -80 : H + 80;
+    const c = new Cupid(sx, sy);
+    c.list = list; c.work = work; c.next = 0; c.active = [];
+    const first = list[0] || { mx: L.pw / 2, my: L.ph / 2 };
+    c.start = [sx, sy];
+    c.goal = [L.px + first.mx, L.py + first.my];
+    c.ctrl = [lerp(sx, c.goal[0], 0.5) + rand(-220, 220), lerp(sy, c.goal[1], 0.5) + rand(-200, 200)];
+    c.nx = c.goal[0]; c.ny = c.goal[1];
+    return c;
+  });
+  S = { phase: 'enter', t: 0, glowT: 0, doneAt: null, writer: null, fade: 1, drift: 0 };
+}
+
+function setPhase(p) { S.phase = p; S.t = 0; }
+
+function finishWeaving() {                  // commit every remaining thread at once
+  for (const c of cupids) {
+    for (const a of c.active) strokeThread(lg, a.th, 1, PAD, PAD);
+    c.active = [];
+    while (c.next < c.list.length) strokeThread(lg, c.list[c.next++], 1, PAD, PAD);
+  }
+  refreshGlow();
+  complete();
+}
+function complete() {
+  refreshGlow();
+  S.doneAt = clock;
+  setPhase('bloom');
+  shower();
+  for (let i = 0; i < 7; i++) Music.pluck(i / 7, 0.1 + i * 0.11);
+  // one cupid stays to write the name
+  let best = null, bd = 1e9;
+  for (const c of cupids) { const d = Math.hypot(c.x - W / 2, c.y - L.nameY); if (d < bd) { bd = d; best = c; } }
+  S.writer = best;
+  for (const c of cupids) if (c !== best) {
+    const [x, y] = offscreenPoint(c.x, c.y);
+    c.exit = [x, y]; c.exitDelay = rand(0.3, 1.5); c.exitT = 0;
+    c.from = null;
+  }
+}
+
+function updateCupids(dt) {
+  const writer = S.writer;
+  for (const c of cupids) {
+    if (c.gone) continue;
+    if (S.phase === 'enter') {
+      const f = smooth(S.t / ENTER), u = 1 - f;
+      c.tx = u * u * c.start[0] + 2 * u * f * c.ctrl[0] + f * f * (c.goal[0] - NEEDLE.x * CS * c.want);
+      c.ty = u * u * c.start[1] + 2 * u * f * c.ctrl[1] + f * f * (c.goal[1] - NEEDLE.y * CS);
+      c.turnToward(c.vx);
+    } else if (S.phase === 'weave') {
+      const th = c.list[Math.min(c.next, c.list.length - 1)];
+      if (th) {
+        const k = 1 - Math.exp(-dt * 3.2);          // softened needle point
+        c.nx += (L.px + th.mx - c.nx) * k; c.ny += (L.py + th.my - c.ny) * k;
+      }
+      c.turnToward(c.vx);
+      c.tx = c.nx - NEEDLE.x * CS * c.want + Math.sin(clock * 2.3 + c.omega * 9) * 5;
+      c.ty = c.ny - NEEDLE.y * CS + Math.cos(clock * 1.9 + c.omega * 7) * 4;
+    } else if (c !== writer && c.exit) {
+      c.exitT += dt;
+      if (c.exitT < c.exitDelay) { c.ty = c.y - 14 + Math.sin(clock * 4 + c.omega * 5) * 10; c.tx = c.x + c.vx * 0.2; }
+      else {
+        if (!c.from) c.from = [c.x, c.y];
+        const f = smooth((c.exitT - c.exitDelay) / 2.2);
+        c.tx = lerp(c.from[0], c.exit[0], f) + Math.sin(f * Math.PI) * (c.omega - 6.4) * 150;
+        c.ty = lerp(c.from[1], c.exit[1], f) - Math.sin(f * Math.PI) * 60;
+        c.turnToward(c.vx);
+        if (c.exitT - c.exitDelay > 3.6) c.gone = true;
+      }
+    }
+    c.fly(dt);
+  }
+}
+
+function update(dt) {
+  clock += dt;
+  if (!S) return;
+  S.t += dt;
+  if (S.phase === 'enter' && S.t >= ENTER) setPhase('weave');
+  else if (S.phase === 'weave') {
+    const prog = Math.min(1, S.t / (WEAVE - GROW));
+    let committed = 0;
+    for (const c of cupids) {
+      const target = prog * c.work + 0.01;
+      while (c.next < c.list.length && c.list[c.next].at <= target) c.active.push({ th: c.list[c.next++], age: 0 });
+      let k = 0;
+      for (const a of c.active) {
+        a.age += dt;
+        if (a.age >= GROW) { strokeThread(lg, a.th, 1, PAD, PAD); committed++; }
+        else c.active[k++] = a;
+      }
+      c.active.length = k;
+    }
+    if (committed && Math.random() < dt * 6) Music.pluck(prog);
+    S.glowT += dt;
+    if (S.glowT > 0.25) { S.glowT = 0; refreshGlow(); }
+    if (S.t >= WEAVE) finishWeaving();
+  }
+
+  const w = S.writer;
+  if (S.phase === 'bloom') {
+    if (w) { w.tx = nameArt.x + penAt(0).x; w.ty = nameArt.y - CS * 0.35; w.turnToward(w.vx); }
+    if (S.t > 2.2) { setPhase('write'); S.run = false; }
+  } else if (S.phase === 'write') {
+    const lead = 0.55, t = S.t - lead;
+    const pen = penAt(Math.max(0, t));
+    if (t > 0 && !S.run) { S.run = true; Music.run(nameArt.dur); }
+    if (t > 0) inkUpTo(t);
+    w.want = 1;
+    w.tx = nameArt.x + pen.x - CS * 0.25;
+    w.ty = nameArt.y + nameArt.h * 0.12 - CS * 0.4 + Math.sin(clock * 3.1) * 3;
+    if (t > nameArt.dur) nameArt.full = smooth((t - nameArt.dur) / 0.8);
+    if (t > nameArt.dur + 1.1) {
+      setPhase('leave');
+      nameArt.full = 1;
+      w.exit = [W + 160, -120]; w.from = [w.x, w.y];
+      burstHearts(nameArt.x + pen.x, nameArt.y + pen.y);
+    }
+  } else if (S.phase === 'leave') {
+    const f = smooth(S.t / 2.6);
+    w.tx = lerp(w.from[0], w.exit[0], f); w.ty = lerp(w.from[1], w.exit[1], f) - Math.sin(f * Math.PI) * 90;
+    w.turnToward(w.vx);
+    if (S.t > 4) { w.gone = true; setPhase('rest'); }
+  } else if (S.phase === 'rest') {
+    if (S.t > 18) setPhase('drift');
+  } else if (S.phase === 'drift') {
+    S.drift = smooth(S.t / 4);
+    S.fade = 1 - S.drift;
+    if (S.t > 4.4) { threads = makeThreads(); startShow(); return; }
+  }
+  updateCupids(dt);
+}
+
+function drawPortrait(g) {
+  const x = L.px - PAD, y = L.py - PAD, lw = L.pw + PAD * 2, lh = L.ph + PAD * 2;
+  const drift = S.drift, amp = 1.1 + drift * 26, dy = -drift * H * 0.14;
+  const rows = Math.ceil(lh / 3);
+  g.globalAlpha = S.fade;
+  for (let i = 0; i < rows; i++) {
+    const a = Math.round(i * 3 * DPR), b = Math.min(layer.height, Math.round((i + 1) * 3 * DPR));
+    if (b <= a) break;
+    const off = Math.sin(i * 0.085 + clock * 1.35) * amp + Math.sin(i * 0.031 - clock * 0.7) * amp * 0.5;
+    g.drawImage(layer, 0, a, layer.width, b - a, x + off, y + dy + a / DPR, layer.width / DPR, (b - a) / DPR);
+  }
+  // soft glow, and the "wow" bloom when finished
+  let glow = 0.2, bloom = 0;
+  if (S.doneAt !== null) {
+    const t = clock - S.doneAt;
+    bloom = Math.exp(-Math.pow((t - 0.55) / 0.5, 2));
+    glow = 0.2 + 0.06 * Math.sin(clock * 1.1) * smooth(t / 3);
+  }
+  g.globalCompositeOperation = 'lighter';
+  const ex = lw / (glowB.width - 8) * 4, ey = lh / (glowB.height - 8) * 4;
+  g.globalAlpha = (glow + bloom * 0.34) * S.fade;
+  g.drawImage(glowB, x - ex, y + dy - ey, lw + ex * 2, lh + ey * 2);
+  if (bloom > 0.01) {
+    g.globalAlpha = bloom * 0.2 * S.fade;
+    g.drawImage(glowA, x - lw * 0.02, y - lh * 0.02, lw * 1.04, lh * 1.04);
+    g.save(); g.translate(L.px + L.pw / 2, L.py + L.ph * 0.42); g.scale(1, L.ph / L.pw);
+    g.globalAlpha = 1;
+    softBlob(g, 0, 0, L.pw * (0.55 + bloom * 0.3), '255,200,235', bloom * 0.14);
+    g.restore();
+  }
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+}
+
+function drawStitching(g) {
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const c of cupids) {
+    let tip = null;
+    for (const a of c.active) tip = strokeThread(g, a.th, clamp(a.age / GROW, 0.05, 1), L.px, L.py);
+    if (!c.active.length) continue;
+    // the cupid's own golden thread, from its needle to the stitch
+    const [nx, ny] = c.tip();
+    const lead = c.active[c.active.length - 1];
+    tip = [lead.th.mx + L.px, lead.th.my + L.py];
+    g.strokeStyle = 'rgba(255,214,130,.55)'; g.lineWidth = 0.8;
+    g.beginPath(); g.moveTo(nx, ny);
+    g.quadraticCurveTo((nx + c.nx) / 2, (ny + c.ny) / 2 + 8, c.nx, c.ny); g.stroke();
+    g.globalAlpha = 0.85; g.drawImage(dot.gold, c.nx - 4, c.ny - 4, 8, 8); g.globalAlpha = 1;
+    if (Math.random() < 0.035) addPart({ x: tip[0], y: tip[1], vx: rand(-18, 18), vy: rand(-26, 6), g: 20, drag: 1, life: rand(0.5, 1.1), age: 0, r: rand(2, 4.5), img: Math.random() < 0.5 ? dot.gold : dot.pink });
+  }
+}
+
+function drawPen(g) {
+  const w = S.writer, N = nameArt;
+  if (S.phase !== 'write' || !w) return;
+  const t = S.t - 0.55;
+  if (t > N.dur + 0.15) return;
+  const p = penAt(Math.max(0, t)), x = N.x + p.x, y = N.y + p.y;
+  const [nx, ny] = w.tip();
+  const a = smooth(S.t / 0.5);
+  g.globalAlpha = a;
+  g.strokeStyle = 'rgba(255,212,110,.9)'; g.lineWidth = 1.2;
+  g.beginPath(); g.moveTo(nx, ny);
+  g.bezierCurveTo(nx + 12, ny + (y - ny) * 0.4, x - 6, y - (y - ny) * 0.4, x, y); g.stroke();
+  g.globalCompositeOperation = 'lighter';
+  const r = p.down ? 11 : 6;
+  g.drawImage(dot.gold, x - r, y - r, r * 2, r * 2);
+  g.globalCompositeOperation = 'source-over';
+  g.globalAlpha = 1;
+  if (p.down && t > 0 && Math.random() < 0.35) addPart({ x, y, vx: rand(-25, 25), vy: rand(-30, 20), g: 35, drag: 1, life: rand(0.5, 1.2), age: 0, r: rand(2, 5), img: Math.random() < 0.5 ? dot.gold : dot.pink });
+}
+
+function render(dt) {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  if (!S) { ctx.fillStyle = '#0b0720'; ctx.fillRect(0, 0, W, H); return; }
+  drawSky(ctx, dt);
+  drawGlitter(ctx, dt);
+  drawPortrait(ctx);
+  drawBank(ctx, dt);
+  drawName(ctx, S.fade, -S.drift * H * 0.06);
+  if (S.phase === 'weave') drawStitching(ctx);
+  drawPen(ctx);
+  for (const c of cupids) if (!c.gone) c.draw(ctx);
+  drawParts(ctx, dt);
+}
+
+/* ───────────────────────── 11. setup ───────────────────────── */
+function sizeCanvas() {
+  W = Math.max(280, window.innerWidth); H = Math.max(320, window.innerHeight);
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.round(W * DPR); canvas.height = Math.round(H * DPR);
+  canvas.style.width = W + 'px'; canvas.style.height = H + 'px';
+}
+let builtW = 0, builtH = 0, builtDPR = 0;
+function buildAll() {
+  sizeCanvas();
+  builtW = W; builtH = H; builtDPR = DPR;
+  computeLayout();
+  makeLayers();
+  buildSky();
+  buildCupids();
+  threads = makeThreads();
+  startShow();
+}
+let resizeTimer;
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (!matte) { sizeCanvas(); return; }
+    const w = Math.max(280, innerWidth), h = Math.max(320, innerHeight), dpr = Math.min(2, devicePixelRatio || 1);
+    if (w === builtW && dpr === builtDPR && (h === builtH || (isTouch && Math.abs(h - builtH) < 170))) {
+      sizeCanvas();                           // only the browser toolbar moved: keep everything
+      return;
+    }
+    const finished = S && S.doneAt !== null && S.phase !== 'drift';
+    buildAll();
+    if (finished) showFinished();
+  }, 220);
+});
+function showFinished() {
+  finishWeaving();
+  inkUpTo(nameArt.dur); nameArt.full = 1;
+  cupids.forEach(c => c.gone = true);
+  parts = [];
+  S.doneAt = clock - 10;
+  setPhase('rest');
+}
+
+let loadId = 0;
+function loadPhoto(src, revoke) {
+  const id = ++loadId, img = new Image();
+  msg.textContent = 'Gathering threads…'; msg.hidden = false;
+  img.onload = () => {
+    if (id !== loadId) return;
+    setTimeout(() => {
+      try {
+        matte = analyse(img); photo = img; buildAll(); msg.hidden = true;
+      } catch (e) {
+        console.error(e);
+        msg.textContent = location.protocol === 'file:' ? 'Open this page through the local server, or use Upload photo (U).' : 'Could not read that picture. Try another (U).';
+      }
+      if (revoke) URL.revokeObjectURL(src);
+    }, 30);
+  };
+  img.onerror = () => { if (id === loadId) msg.textContent = 'Add me.jpg next to this page, or use Upload photo (U).'; };
+  img.src = src;
+}
+function loadFile(f) { if (f && /^image\//.test(f.type)) loadPhoto(URL.createObjectURL(f), true); }
+
+function savePNG() {
+  if (!S) return;
+  const out = mk(W * DPR, H * DPR), g = out.getContext('2d');
+  g.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // the finished portrait: whatever is baked plus any threads still to come
+  const full = mk(layer.width, layer.height), f = full.getContext('2d');
+  f.drawImage(layer, 0, 0);
+  f.setTransform(DPR, 0, 0, DPR, 0, 0); f.lineCap = 'round'; f.lineJoin = 'round';
+  for (const c of cupids) {
+    for (const a of c.active) strokeThread(f, a.th, 1, PAD, PAD);
+    for (let i = c.next; i < c.list.length; i++) strokeThread(f, c.list[i], 1, PAD, PAD);
+  }
+  drawSky(g, 0);
+  drawGlitter(g, 0);
+  const x = L.px - PAD, y = L.py - PAD, lw = L.pw + PAD * 2, lh = L.ph + PAD * 2;
+  g.drawImage(full, x, y, lw, lh);
+  const small = mk(glowA.width, glowA.height); small.getContext('2d').drawImage(full, 0, 0, small.width, small.height);
+  const tiny = mk(glowB.width, glowB.height); tiny.getContext('2d').drawImage(small, 4, 4, tiny.width - 8, tiny.height - 8);
+  const ex = lw / (tiny.width - 8) * 4, ey = lh / (tiny.height - 8) * 4;
+  g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.22;
+  g.drawImage(tiny, x - ex, y - ey, lw + ex * 2, lh + ey * 2);
+  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+  drawBank(g, 0);
+  g.drawImage(nameArt.art, nameArt.x, nameArt.y, nameArt.w, nameArt.h);
+  out.toBlob(b => {
+    if (!b) return;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(b);
+    a.download = (personName.replace(/[^\p{L}\p{N}]+/gu, '-') || 'portrait') + '-threads.png';
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  });
+}
+
+/* ───────────────────────── 12. controls ───────────────────────── */
+const bar = document.getElementById('bar'), hint = document.getElementById('hint');
+const fileIn = document.getElementById('file'), nameBox = document.getElementById('nameBox'), nameIn = document.getElementById('nameIn');
+const bSound = document.getElementById('bSound');
+let idleTimer;
+function wake() {
+  bar.classList.remove('idle');
+  clearTimeout(idleTimer);
+  idleTimer = setTimeout(() => { if (!bar.matches(':hover')) bar.classList.add('idle'); else wake(); }, 3200);
+}
+['pointermove', 'pointerdown', 'keydown', 'focusin'].forEach(e => addEventListener(e, wake, { passive: true }));
+wake();
+
+function syncSound() {
+  bSound.classList.toggle('muted', !Music.on);
+  hint.hidden = Music.started || !Music.on;
+}
+hint.textContent = isTouch ? '♪ Tap anywhere for music' : '♪ Click anywhere for music';
+syncSound();
+
+/* returns true if this gesture was the one that switched the music on */
+function unlock() {
+  if (!Music.on) return false;
+  const first = !Music.started;
+  Music.start();
+  hint.hidden = true;
+  return first;
+}
+const actions = {
+  upload: () => fileIn.click(),
+  name: () => { nameBox.hidden = !nameBox.hidden; if (!nameBox.hidden) { nameIn.value = personName; nameIn.focus(); nameIn.select(); } },
+  replay: () => { if (matte) { threads = makeThreads(); startShow(); } },
+  save: savePNG,
+  sound: () => { Music.set(!Music.on); syncSound(); }
+};
+const on = (id, fn) => document.getElementById(id).addEventListener('click', e => { e.stopPropagation(); fn(); e.currentTarget && e.currentTarget.blur(); });
+on('bUp', () => { unlock(); actions.upload(); });
+on('bName', () => { unlock(); actions.name(); });
+on('bReplay', () => { unlock(); actions.replay(); });
+on('bSave', () => { unlock(); actions.save(); });
+bSound.addEventListener('click', e => {
+  e.stopPropagation();
+  if (Music.on && !Music.started) unlock(); else actions.sound();
+  syncSound(); bSound.blur();
+});
+nameBox.addEventListener('click', e => e.stopPropagation());
+nameBox.addEventListener('submit', e => {
+  e.preventDefault();
+  const v = nameIn.value.trim();
+  nameBox.hidden = true; nameIn.blur();
+  if (!v || !matte) return;
+  personName = v; store.set('cupidName2', v);
+  buildName();
+  if (S.doneAt !== null) showFinished();
+});
+fileIn.addEventListener('change', () => { loadFile(fileIn.files[0]); fileIn.value = ''; });
+addEventListener('dragover', e => e.preventDefault());
+addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
+
+canvas.addEventListener('click', e => {
+  if (unlock()) return;                          // the first click only starts the music
+  if (!nameBox.hidden) { nameBox.hidden = true; return; }
+  if (!S) return;
+  if (S.phase === 'enter' || S.phase === 'weave') finishWeaving();
+  else if (S.phase !== 'drift') burstHearts(e.clientX, e.clientY);
+});
+addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target === nameIn) { if (e.key === 'Escape') { nameBox.hidden = true; nameIn.blur(); } return; }
+  const first = unlock(), k = e.key.toLowerCase();
+  if (k === 'u') actions.upload();
+  else if (k === 'n') { e.preventDefault(); actions.name(); }
+  else if (k === 'r') actions.replay();
+  else if (k === 's') actions.save();
+  else if (k === 'm' && !first) actions.sound();
+});
+document.addEventListener('visibilitychange', () => document.hidden ? Music.suspend() : Music.resume());
+
+/* ───────────────────────── loop ───────────────────────── */
+let lastT = 0;
+function frame(now) {
+  const dt = lastT ? Math.min(0.05, (now - lastT) / 1000) : 0.016;
+  lastT = now;
+  if (S) update(dt);
+  render(dt);
+  requestAnimationFrame(frame);
+}
+sizeCanvas();
+requestAnimationFrame(frame);
+loadPhoto('me.jpg');
+</script>
+</body>
+</html>
