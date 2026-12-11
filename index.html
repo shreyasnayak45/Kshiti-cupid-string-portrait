@@ -22,10 +22,6 @@
   .btn .off { display:none; }
   .btn.muted .off { display:inline; }
   .btn.muted .on { display:none; }
-  #hint { position:fixed; left:50%; top:calc(12px + env(safe-area-inset-top)); transform:translateX(-50%); z-index:3;
-          color:#ffd9f0; font-size:13px; white-space:nowrap; padding:7px 15px; border-radius:20px; pointer-events:none;
-          background:rgba(255,255,255,.07); border:1px solid rgba(255,190,230,.25); animation:pulse 2s ease-in-out infinite; }
-  @keyframes pulse { 0%,100% { opacity:.45; } 50% { opacity:1; } }
   #msg { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); color:#ffd9f0; text-align:center; z-index:2;
          font-size:15px; max-width:80vw; pointer-events:none; }
   #nameBox { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); z-index:5; display:flex; gap:8px; padding:14px;
@@ -34,18 +30,25 @@
   #nameBox input { width:min(52vw,220px); font-size:17px; padding:8px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.25);
                    background:rgba(0,0,0,.3); color:#fff; outline:none; -webkit-user-select:text; user-select:text; }
   #nameBox button { font-size:15px; padding:8px 16px; border-radius:10px; border:0; background:#e86db4; color:#fff; cursor:pointer; }
+  #opener { position:fixed; inset:0; z-index:4; width:100%; border:0; padding:24px; cursor:pointer; color:#ffe3f4;
+            display:flex; flex-direction:column; align-items:center; justify-content:center; gap:20px; touch-action:manipulation;
+            background:radial-gradient(circle at 50% 50%, rgba(120,60,170,.28), rgba(4,3,12,0) 60%); transition:opacity .9s; }
+  #opener .heart { font-size:64px; line-height:1; color:#ff8fcb; text-shadow:0 0 26px rgba(255,110,200,.9);
+                   animation:beat 1.8s ease-in-out infinite; }
+  #opener .words { font:bold clamp(28px,7vw,46px)/1.3 "Snell Roundhand","Savoye LET","Segoe Script",cursive; text-align:center;
+                   text-shadow:0 0 18px rgba(255,120,210,.8); }
+  #opener:focus-visible .words { text-decoration:underline; }
+  #opener.gone { opacity:0; pointer-events:none; }
+  @keyframes beat { 0%,100% { transform:scale(1); } 50% { transform:scale(1.16); } }
+  body.closed #bar { visibility:hidden; }
   [hidden] { display:none !important; }
 </style>
 </head>
-<body>
+<body class="closed">
 <canvas id="c"></canvas>
+<button type="button" id="opener"><span class="heart" aria-hidden="true">♥︎</span><span class="words">Tap to open your surprise</span></button>
 <div id="msg">Gathering threads…</div>
-<div id="hint" hidden>♪ Click anywhere for music</div>
 <div id="bar">
-  <button class="btn" id="bUp" title="Upload photo (U)" aria-label="Upload photo"><svg viewBox="0 0 24 24"><path d="M12 16V4M7 9l5-5 5 5M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg></button>
-  <button class="btn" id="bName" title="Name (N)" aria-label="Change name"><svg viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16zM13 7l4 4"/></svg></button>
-  <button class="btn" id="bReplay" title="Replay (R)" aria-label="Replay"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2M4 4v5h5"/></svg></button>
-  <button class="btn" id="bSave" title="Save PNG (S)" aria-label="Save PNG"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
   <button class="btn" id="bSound" title="Sound (M)" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9l6 6M22 9l-6 6"/></svg></button>
 </div>
 <form id="nameBox" hidden><input id="nameIn" maxlength="24" autocomplete="off" aria-label="Name"><button type="submit">Write it</button></form>
@@ -917,13 +920,15 @@ const Music = (() => {
     [[0, 78, 2], [2, 81, 1], [3, 76, 1]], [[0, 74, 3], [3, 78, 1]], [[0, 79, 2], [2, 78, 1], [3, 74, 1]], [[0, 76, 4]],
     [[0, 81, 2], [2, 85, 1], [3, 81, 1]], [[0, 83, 2], [2, 78, 2]], [[0, 79, 1.5], [1.5, 78, .5], [2, 76, 1], [3, 74, 1]], [[0, 76, 2], [2, 73, 2]]];
   let ac = null, master, dry, wet, timer = null, nextBar = 0, barNo = 0, barStart = 0, chord = CHORDS[0], lastPluck = 0;
-  let on = store.get('cupidSound') !== 'off';
+  let on = store.get('cupidSound') !== 'off';       // on unless the visitor muted it before
+  let audible = false, onChange = () => {};
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const running = () => !!ac && ac.state === 'running';
   const hz = m => 440 * Math.pow(2, (m - 69) / 12);
 
   function init() {
-    const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return false;
-    ac = new AC();
+    try { ac = new AC(); } catch (e) { return false; }
     master = ac.createGain(); master.gain.value = 0;
     const comp = ac.createDynamicsCompressor();
     master.connect(comp); comp.connect(ac.destination);
@@ -935,10 +940,20 @@ const Music = (() => {
     }
     rev.buffer = ir;
     wet = ac.createGain(); wet.gain.value = 0.7; wet.connect(rev); rev.connect(master);
-    nextBar = ac.currentTime + 0.12;
-    timer = setInterval(schedule, 120);
-    schedule();
+    ac.onstatechange = stateChanged;
     return true;
+  }
+  // 'running', 'suspended' (autoplay blocked, tab hidden) or 'interrupted' (phone call, Siri)
+  function stateChanged() {
+    if (running()) {
+      if (!timer) {                              // only ever one music loop
+        nextBar = ac.currentTime + 0.12;
+        timer = setInterval(schedule, 120);
+        schedule();
+      }
+      if (!audible) { audible = true; ramp(2.5, true); }
+    } else audible = false;
+    onChange();
   }
   function voice(type, f, t, attack, peak, release, dest, detune, hold) {
     const o = ac.createOscillator(), g = ac.createGain();
@@ -978,18 +993,33 @@ const Music = (() => {
       nextBar += BAR; barNo++;
     }
   }
-  function ramp() {
+  function ramp(seconds, fromSilence) {
     if (!ac) return;
-    const g = master.gain;
+    const g = master.gain, from = fromSilence ? 0 : g.value;
     g.cancelScheduledValues(ac.currentTime);
-    g.setValueAtTime(g.value, ac.currentTime);
-    g.linearRampToValueAtTime(on ? 0.85 : 0, ac.currentTime + (on ? 1.2 : 0.25));
+    g.setValueAtTime(from, ac.currentTime);
+    g.linearRampToValueAtTime(on ? 0.85 : 0, ac.currentTime + seconds);
+  }
+  // safe to call any number of times; the browser decides whether sound may begin
+  function start() {
+    if (!on || document.hidden || (!ac && !init())) return;
+    if (running()) stateChanged();
+    else ac.resume().then(stateChanged).catch(() => {});
+    onChange();
   }
   return {
     get on() { return on; },
-    get started() { return !!ac; },
-    start() { if (!ac) { if (!init()) return; ramp(); } if (ac.state !== 'running' && !document.hidden) ac.resume(); },
-    set(v) { on = v; store.set('cupidSound', v ? 'on' : 'off'); if (on) this.start(); ramp(); },
+    // wanted, but the browser has not let it play yet
+    get blocked() { return on && !!AC && !running(); },
+    set onchange(fn) { onChange = fn; },
+    start,
+    set(v) {
+      on = v; store.set('cupidSound', v ? 'on' : 'off');
+      if (on && running()) ramp(1.2);
+      else if (on) { audible = false; start(); }
+      else ramp(0.25);
+      onChange();
+    },
     // a soft harp pluck, always a note of the chord that is playing
     pluck(pos, delay = 0) {
       if (!ac || !on || ac.state !== 'running') return;
@@ -1003,7 +1033,7 @@ const Music = (() => {
     },
     // rising run while the name is written
     run(seconds) {
-      if (!ac || !on) return;
+      if (!on || !running()) return;
       const n = 12, t0 = ac.currentTime;
       for (let i = 0; i < n; i++) {
         const t = t0 + i * seconds / n;
@@ -1012,8 +1042,7 @@ const Music = (() => {
         box(ch.notes[i % 4] + 12 * Math.floor(i / 4) + 12, t, 0.05);
       }
     },
-    suspend() { if (ac) ac.suspend(); },
-    resume() { if (ac && on) ac.resume(); }
+    suspend() { if (ac) ac.suspend().catch(() => {}); }
   };
 })();
 
@@ -1362,7 +1391,7 @@ function savePNG() {
 }
 
 /* ───────────────────────── 12. controls ───────────────────────── */
-const bar = document.getElementById('bar'), hint = document.getElementById('hint');
+const bar = document.getElementById('bar');
 const fileIn = document.getElementById('file'), nameBox = document.getElementById('nameBox'), nameIn = document.getElementById('nameIn');
 const bSound = document.getElementById('bSound');
 let idleTimer;
@@ -1374,21 +1403,25 @@ function wake() {
 ['pointermove', 'pointerdown', 'keydown', 'focusin'].forEach(e => addEventListener(e, wake, { passive: true }));
 wake();
 
-function syncSound() {
-  bSound.classList.toggle('muted', !Music.on);
-  hint.hidden = Music.started || !Music.on;
-}
-hint.textContent = isTouch ? '♪ Tap anywhere for music' : '♪ Click anywhere for music';
+function syncSound() { bSound.classList.toggle('muted', !Music.on); }
 syncSound();
 
-/* returns true if this gesture was the one that switched the music on */
-function unlock() {
-  if (!Music.on) return false;
-  const first = !Music.started;
-  Music.start();
-  hint.hidden = true;
-  return first;
+/* Autoplay: try at once. If the browser blocks it, the visitor's first ordinary
+   click, tap or key press starts the music, and then these listeners are removed. */
+let pressUnlocks = false;          // was this press the one that lets the music begin?
+['pointerdown', 'keydown'].forEach(t => addEventListener(t, () => { pressUnlocks = Music.blocked; }, true));
+const UNLOCK_EVENTS = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+const tryUnlock = () => Music.start();
+let listening = false;
+function syncUnlockListeners() {
+  if (Music.blocked === listening) return;
+  listening = Music.blocked;
+  for (const t of UNLOCK_EVENTS) (listening ? addEventListener : removeEventListener)(t, tryUnlock, true);
 }
+Music.onchange = syncUnlockListeners;
+syncUnlockListeners();
+Music.start();
+
 const actions = {
   upload: () => fileIn.click(),
   name: () => { nameBox.hidden = !nameBox.hidden; if (!nameBox.hidden) { nameIn.value = personName; nameIn.focus(); nameIn.select(); } },
@@ -1396,15 +1429,11 @@ const actions = {
   save: savePNG,
   sound: () => { Music.set(!Music.on); syncSound(); }
 };
-const on = (id, fn) => document.getElementById(id).addEventListener('click', e => { e.stopPropagation(); fn(); e.currentTarget && e.currentTarget.blur(); });
-on('bUp', () => { unlock(); actions.upload(); });
-on('bName', () => { unlock(); actions.name(); });
-on('bReplay', () => { unlock(); actions.replay(); });
-on('bSave', () => { unlock(); actions.save(); });
 bSound.addEventListener('click', e => {
   e.stopPropagation();
-  if (Music.on && !Music.started) unlock(); else actions.sound();
-  syncSound(); bSound.blur();
+  if (pressUnlocks) Music.start();               // blocked until now: this press just starts it
+  else actions.sound();
+  bSound.blur();
 });
 nameBox.addEventListener('click', e => e.stopPropagation());
 nameBox.addEventListener('submit', e => {
@@ -1420,8 +1449,22 @@ fileIn.addEventListener('change', () => { loadFile(fileIn.files[0]); fileIn.valu
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); loadFile(e.dataTransfer.files[0]); });
 
+/* the opening screen: one tap starts the music and the weaving together */
+let opened = false;
+const opener = document.getElementById('opener');
+function openSurprise() {
+  if (opened) return;
+  opened = true;
+  Music.start();
+  document.body.classList.remove('closed');
+  opener.classList.add('gone');
+  setTimeout(() => { opener.hidden = true; }, 900);
+  wake();
+}
+opener.addEventListener('click', openSurprise);
+
 canvas.addEventListener('click', e => {
-  if (unlock()) return;                          // the first click only starts the music
+  if (pressUnlocks) return;                      // that click started the music; leave the show alone
   if (!nameBox.hidden) { nameBox.hidden = true; return; }
   if (!S) return;
   if (S.phase === 'enter' || S.phase === 'weave') finishWeaving();
@@ -1430,21 +1473,25 @@ canvas.addEventListener('click', e => {
 addEventListener('keydown', e => {
   if (e.metaKey || e.ctrlKey || e.altKey) return;
   if (e.target === nameIn) { if (e.key === 'Escape') { nameBox.hidden = true; nameIn.blur(); } return; }
-  const first = unlock(), k = e.key.toLowerCase();
+  if (!opened) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openSurprise(); } return; }
+  const k = e.key.toLowerCase();
   if (k === 'u') actions.upload();
   else if (k === 'n') { e.preventDefault(); actions.name(); }
   else if (k === 'r') actions.replay();
   else if (k === 's') actions.save();
-  else if (k === 'm' && !first) actions.sound();
+  else if (k === 'm' && !pressUnlocks) actions.sound();
 });
-document.addEventListener('visibilitychange', () => document.hidden ? Music.suspend() : Music.resume());
+document.addEventListener('visibilitychange', () => document.hidden ? Music.suspend() : Music.start());
+addEventListener('pageshow', () => Music.start());
+addEventListener('focus', () => Music.start());
 
 /* ───────────────────────── loop ───────────────────────── */
 let lastT = 0;
 function frame(now) {
   const dt = lastT ? Math.min(0.05, (now - lastT) / 1000) : 0.016;
   lastT = now;
-  if (S) update(dt);
+  if (S && opened) update(dt);
+  else clock += dt;                              // the sky stays alive behind the opening screen
   render(dt);
   requestAnimationFrame(frame);
 }
