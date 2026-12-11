@@ -49,6 +49,7 @@
 <button type="button" id="opener"><span class="heart" aria-hidden="true">♥︎</span><span class="words">Tap to open your surprise</span></button>
 <div id="msg">Gathering threads…</div>
 <div id="bar">
+  <button class="btn" id="bSave" title="Download phone image (S)" aria-label="Download phone image"><svg viewBox="0 0 24 24"><path d="M12 4v11M7 11l5 5 5-5M5 20h14"/></svg></button>
   <button class="btn" id="bSound" title="Sound (M)" aria-label="Sound"><svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="on" d="M16 9a4 4 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/><path class="off" d="M16 9l6 6M22 9l-6 6"/></svg></button>
 </div>
 <form id="nameBox" hidden><input id="nameIn" maxlength="24" autocomplete="off" aria-label="Name"><button type="submit">Write it</button></form>
@@ -1356,35 +1357,39 @@ function loadPhoto(src, revoke) {
 }
 function loadFile(f) { if (f && /^image\//.test(f.type)) loadPhoto(URL.createObjectURL(f), true); }
 
+/* A phone-sized picture (1080 x 2340) of the finished portrait and name, whatever
+   the size of this screen. It is laid out and woven off screen, then everything is put back. */
 function savePNG() {
-  if (!S) return;
-  const out = mk(W * DPR, H * DPR), g = out.getContext('2d');
-  g.setTransform(DPR, 0, 0, DPR, 0, 0);
-  // the finished portrait: whatever is baked plus any threads still to come
-  const full = mk(layer.width, layer.height), f = full.getContext('2d');
-  f.drawImage(layer, 0, 0);
-  f.setTransform(DPR, 0, 0, DPR, 0, 0); f.lineCap = 'round'; f.lineJoin = 'round';
-  for (const c of cupids) {
-    for (const a of c.active) strokeThread(f, a.th, 1, PAD, PAD);
-    for (let i = c.next; i < c.list.length; i++) strokeThread(f, c.list[i], 1, PAD, PAD);
+  if (!matte) return;
+  const keep = { W, H, DPR, phone, L, layer, lg, glowA, glowB, nameArt, skyC, sparkles, clouds, bank, glitter };
+  let out;
+  try {
+    W = 360; H = 780; DPR = 3;
+    computeLayout(); makeLayers(); buildSky(); buildName();
+    for (const t of makeThreads()) strokeThread(lg, t, 1, PAD, PAD);
+    refreshGlow();
+    out = mk(W * DPR, H * DPR);
+    const g = out.getContext('2d');
+    g.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawSky(g, 0);
+    drawGlitter(g, 0);
+    const x = L.px - PAD, y = L.py - PAD, lw = L.pw + PAD * 2, lh = L.ph + PAD * 2;
+    g.drawImage(layer, x, y, lw, lh);
+    const ex = lw / (glowB.width - 8) * 4, ey = lh / (glowB.height - 8) * 4;
+    g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.22;
+    g.drawImage(glowB, x - ex, y - ey, lw + ex * 2, lh + ey * 2);
+    g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
+    drawBank(g, 0);
+    g.drawImage(nameArt.art, nameArt.x, nameArt.y, nameArt.w, nameArt.h);
+  } finally {
+    ({ W, H, DPR, phone, L, layer, lg, glowA, glowB, nameArt, skyC, sparkles, clouds, bank, glitter } = keep);
   }
-  drawSky(g, 0);
-  drawGlitter(g, 0);
-  const x = L.px - PAD, y = L.py - PAD, lw = L.pw + PAD * 2, lh = L.ph + PAD * 2;
-  g.drawImage(full, x, y, lw, lh);
-  const small = mk(glowA.width, glowA.height); small.getContext('2d').drawImage(full, 0, 0, small.width, small.height);
-  const tiny = mk(glowB.width, glowB.height); tiny.getContext('2d').drawImage(small, 4, 4, tiny.width - 8, tiny.height - 8);
-  const ex = lw / (tiny.width - 8) * 4, ey = lh / (tiny.height - 8) * 4;
-  g.globalCompositeOperation = 'lighter'; g.globalAlpha = 0.22;
-  g.drawImage(tiny, x - ex, y - ey, lw + ex * 2, lh + ey * 2);
-  g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
-  drawBank(g, 0);
-  g.drawImage(nameArt.art, nameArt.x, nameArt.y, nameArt.w, nameArt.h);
-  out.toBlob(b => {
-    if (!b) return;
+  const fileName = (personName.replace(/[^\p{L}\p{N}]+/gu, '-') || 'portrait') + '-threads.png';
+  out.toBlob(blob => {
+    if (!blob) return;
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(b);
-    a.download = (personName.replace(/[^\p{L}\p{N}]+/gu, '-') || 'portrait') + '-threads.png';
+    a.href = URL.createObjectURL(blob);
+    a.download = fileName;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 4000);
   });
@@ -1429,6 +1434,8 @@ const actions = {
   save: savePNG,
   sound: () => { Music.set(!Music.on); syncSound(); }
 };
+const bSave = document.getElementById('bSave');
+bSave.addEventListener('click', e => { e.stopPropagation(); actions.save(); bSave.blur(); });
 bSound.addEventListener('click', e => {
   e.stopPropagation();
   if (pressUnlocks) Music.start();               // blocked until now: this press just starts it
